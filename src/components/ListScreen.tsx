@@ -59,6 +59,8 @@ export function ListScreen() {
   const over = budget > 0 && inCart > budget;
   const month = settings?.monthlyBudget ? budgetStatus(trips, settings.monthlyBudget, now) : null;
   const editingItem = items.find((i) => i.id === editing);
+  // Initials only earn their space when more than one person is adding things.
+  const showWho = new Set(items.map((i) => i.addedBy)).size > 1;
 
   return (
     <div className="screen">
@@ -102,7 +104,7 @@ export function ListScreen() {
       </section>
 
       <div className="section-label">{L('Comprando en', 'Shopping at')}</div>
-      <StoreChips value={prefs.store} onChange={(store) => setPrefs({ store })} otherLabel={L('Otro', 'Other')} />
+      <StoreChips value={prefs.store} onChange={(store) => setPrefs({ store })} otherLabel={L('Otro', 'Other')} scroll />
 
       <form className="add-bar" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <input
@@ -153,7 +155,7 @@ export function ListScreen() {
           <section key={cat.id} className="group">
             <h2 className="group-title">{cat.emoji} {L(cat.es, cat.en)} <span>{group.length}</span></h2>
             <div className="card list">
-              {group.map((i) => <ItemRow key={i.id} item={i} onOpen={() => setEditing(i.id)} />)}
+              {group.map((i) => <ItemRow key={i.id} item={i} showWho={showWho} onOpen={() => setEditing(i.id)} />)}
             </div>
           </section>
         );
@@ -167,7 +169,7 @@ export function ListScreen() {
           </button>
           {cartOpen && (
             <div className="card list">
-              {cart.map((i) => <ItemRow key={i.id} item={i} onOpen={() => setEditing(i.id)} />)}
+              {cart.map((i) => <ItemRow key={i.id} item={i} showWho={showWho} onOpen={() => setEditing(i.id)} />)}
             </div>
           )}
         </section>
@@ -178,7 +180,7 @@ export function ListScreen() {
           <ScanBarcode size={20} /> {L('Escanear', 'Scan')}
         </button>
         <button className="btn btn-primary grow" disabled={!cart.length} onClick={() => setCheckout(true)}>
-          <Check size={20} /> {L('Terminar compra', 'Finish trip')}{cart.length ? ` · ${money(inCart)}` : ''}
+          {!cart.length && <Check size={20} />} {L('Terminar compra', 'Finish trip')}{cart.length ? ` · ${money(inCart)}` : ''}
         </button>
       </div>
 
@@ -189,7 +191,7 @@ export function ListScreen() {
   );
 }
 
-function ItemRow({ item, onOpen }: { item: Item; onOpen: () => void }) {
+function ItemRow({ item, showWho, onOpen }: { item: Item; showWho: boolean; onOpen: () => void }) {
   const L = useL();
   return (
     <div className={'row' + (item.checked ? ' row-done' : '')} onClick={onOpen}>
@@ -198,7 +200,7 @@ function ItemRow({ item, onOpen }: { item: Item; onOpen: () => void }) {
         role="checkbox"
         aria-checked={item.checked}
         aria-label={item.name}
-        onClick={(e) => { e.stopPropagation(); setChecked(item, !item.checked); }}
+        onClick={(e) => { e.stopPropagation(); navigator.vibrate?.(12); setChecked(item, !item.checked); }}
       >
         {item.checked && <Check size={18} strokeWidth={3} />}
       </button>
@@ -214,7 +216,7 @@ function ItemRow({ item, onOpen }: { item: Item; onOpen: () => void }) {
           </div>
         )}
       </div>
-      <Avatar name={item.addedBy} />
+      {showWho && <Avatar name={item.addedBy} />}
       {item.checked ? (
         <PriceInput value={item.price} onCommit={(v) => void db.patch('items', item.id, { price: v })} ariaLabel={L(`Precio de ${item.name}`, `Price of ${item.name}`)} />
       ) : (
@@ -261,7 +263,7 @@ function ItemSheet({ item, onClose }: { item: Item; onClose: () => void }) {
           <div>
             <div className="label">{L('Producto vinculado', 'Linked product')}</div>
             <div>{item.productName}</div>
-            {item.price != null && item.priceStore && <div className="hint"><StoreDot store={item.priceStore} size={16} /> {money(item.price)}</div>}
+            {item.price != null && item.priceStore && <div className="hint"><StoreDot store={item.priceStore} size={18} /> {money(item.price)}</div>}
           </div>
         </div>
       )}

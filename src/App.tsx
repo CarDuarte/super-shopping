@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { App as CapApp } from '@capacitor/app';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, SystemBars, SystemBarsStyle, SystemBarType } from '@capacitor/core';
 import { BarChart3, Cloud, CloudOff, ListChecks, Settings, Tag } from 'lucide-react';
 import { ListScreen } from './components/ListScreen';
 import { PricesScreen } from './components/PricesScreen';
@@ -42,6 +42,11 @@ export function App() {
     const dark = prefs.theme === 'dark' || (prefs.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.documentElement.lang = prefs.lang;
+    if (Capacitor.isNativePlatform()) {
+      // Light icons over the green header always; the gesture bar follows the theme.
+      void SystemBars.setStyle({ style: SystemBarsStyle.Dark, bar: SystemBarType.StatusBar }).catch(() => {});
+      void SystemBars.setStyle({ style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light, bar: SystemBarType.NavigationBar }).catch(() => {});
+    }
   }, [prefs.theme, prefs.lang]);
 
   useEffect(() => {

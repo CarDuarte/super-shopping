@@ -84,18 +84,18 @@ export function Toasts() {
 export function StoreDot({ store, size = 22 }: { store: StoreId; size?: number }) {
   const s = storeDef(store);
   return (
-    <span className="store-dot" style={{ background: s.color, width: size, height: size, fontSize: size * 0.42 }} title={s.name} aria-label={s.name}>
+    <span className="store-dot" style={{ background: s.color, width: size / 16 + 'rem', height: size / 16 + 'rem', fontSize: (size * 0.42) / 16 + 'rem' }} title={s.name} aria-label={s.name}>
       {s.short}
     </span>
   );
 }
 
-export function StoreChips(props: { value: StoreId; onChange: (s: StoreId) => void; only?: StoreId[]; otherLabel?: string }) {
+export function StoreChips(props: { value: StoreId; onChange: (s: StoreId) => void; only?: StoreId[]; otherLabel?: string; scroll?: boolean }) {
   return (
-    <div className="chips" role="radiogroup">
+    <div className={'chips' + (props.scroll ? ' chips-scroll' : '')} role="radiogroup">
       {STORES.filter((s) => !props.only || props.only.includes(s.id)).map((s) => (
         <button key={s.id} role="radio" aria-checked={props.value === s.id} className={'chip' + (props.value === s.id ? ' chip-on' : '')} onClick={() => props.onChange(s.id)}>
-          <StoreDot store={s.id} size={18} />
+          <StoreDot store={s.id} size={20} />
           {s.id === 'other' && props.otherLabel ? props.otherLabel : s.name}
         </button>
       ))}

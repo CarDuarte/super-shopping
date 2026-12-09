@@ -101,7 +101,7 @@ export function PriceSearch(props: { initialQuery?: string; onPick: (hit: PriceH
                     <div className="row-name">{p.name}</div>
                     <div className="row-meta wrap">
                       {STORES.filter((s) => p.prices?.[s.id]).map((s) => (
-                        <span key={s.id} className="nowrap"><StoreDot store={s.id} size={16} /> {money(p.prices![s.id]!.price)} <i>({dateShort(p.prices![s.id]!.at)})</i></span>
+                        <span key={s.id} className="nowrap"><StoreDot store={s.id} size={18} /> {money(p.prices![s.id]!.price)} <i>({dateShort(p.prices![s.id]!.at)})</i></span>
                       ))}
                     </div>
                   </div>
@@ -125,7 +125,7 @@ export function PriceSearch(props: { initialQuery?: string; onPick: (hit: PriceH
               <button className={'chip' + (filter === 'all' ? ' chip-on' : '')} onClick={() => setFilter('all')}>{L('Todas', 'All')}</button>
               {LIVE_STORES.map((s) => (
                 <button key={s.id} className={'chip' + (filter === s.id ? ' chip-on' : '')} onClick={() => setFilter(s.id)}>
-                  <StoreDot store={s.id} size={16} /> {s.name} <span className="hint">{results.find((r) => r.store === s.id)?.hits.length ?? 0}</span>
+                  <StoreDot store={s.id} size={18} /> {s.name} <span className="hint">{results.find((r) => r.store === s.id)?.hits.length ?? 0}</span>
                 </button>
               ))}
             </div>
@@ -149,8 +149,10 @@ export function PriceSearch(props: { initialQuery?: string; onPick: (hit: PriceH
                   {c.offers.map((o, idx) => (
                     <div className="offer" key={o.store}>
                       <StoreDot store={o.store} />
-                      <span className="grow">{storeDef(o.store).name}</span>
-                      {idx === 0 && c.spread > 0 && <span className="badge good"><Trophy size={12} /> {L('más barato', 'cheapest')}</span>}
+                      <span className="grow offer-name">
+                        <span className="nowrap">{storeDef(o.store).name}</span>
+                        {idx === 0 && c.spread > 0 && <span className="badge good"><Trophy size={12} /> {L('más barato', 'cheapest')}</span>}
+                      </span>
                       <b>{money(o.price)}</b>
                       <button className="btn btn-outline btn-sm" onClick={() => props.onPick(o)}>{props.pickLabel}</button>
                     </div>
@@ -170,7 +172,7 @@ export function PriceSearch(props: { initialQuery?: string; onPick: (hit: PriceH
                     <div className="row-main">
                       <div className="row-name small">{h.name}</div>
                       <div className="row-meta wrap">
-                        <span className="nowrap"><StoreDot store={h.store} size={16} /> {storeDef(h.store).name}</span>
+                        <span className="nowrap"><StoreDot store={h.store} size={18} /> {storeDef(h.store).name}</span>
                         {h.brand && <span>{h.brand}</span>}
                         {unitPrice(h) && <span className="nowrap">{unitPrice(h)}</span>}
                         {h.link && <a href={h.link} target="_blank" rel="noreferrer" aria-label={L('Ver en la tienda', 'View at the store')} onClick={(e) => e.stopPropagation()}><ExternalLink size={13} /></a>}

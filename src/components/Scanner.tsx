@@ -35,6 +35,9 @@ export function Scanner({ onClose }: { onClose: () => void }) {
   const last = useRef({ code: '', at: 0 });
   const [camError, setCamError] = useState('');
   const [torch, setTorch] = useState<boolean | null>(null);
+  const [zoom, setZoom] = useState<number | null>(null);
+  const zoomMax = useRef(1);
+  const [hit, setHit] = useState(false);
   const [outcome, setOutcome] = useState<ScanOutcome | null>(null);
   const [working, setWorking] = useState(false);
   const [manual, setManual] = useState(false);
@@ -51,6 +54,9 @@ export function Scanner({ onClose }: { onClose: () => void }) {
     busy.current = true;
     setWorking(true);
     navigator.vibrate?.(50);
+    // iPhones don't vibrate from a web page, so also flash the frame green.
+    setHit(true);
+    setTimeout(() => setHit(false), 700);
     try {
       const result = await resolveScan(ean, prefs.store);
       setNewName('');
@@ -67,12 +73,15 @@ export function Scanner({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     let stopped = false;
     let timer = 0;
+    // Keep the screen on while scanning; phones dim quickly inside a store.
+    let wake: { release(): Promise<void> } | null = null;
+    (navigator as any).wakeLock?.request('screen').then((l: any) => { if (stopped) void l.release(); else wake = l; }).catch(() => {});
     (async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('no-camera');
         const s = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
         });
         if (stopped) { s.getTracks().forEach((t) => t.stop()); return; }
         stream.current = s;
@@ -80,7 +89,18 @@ export function Scanner({ onClose }: { onClose: () => void }) {
         v.srcObject = s;
         await v.play().catch(() => {});
         const track = s.getVideoTracks()[0];
-        if ((track.getCapabilities?.() as any)?.torch) setTorch(false);
+        const caps = (track.getCapabilities?.() ?? {}) as any;
+        if (caps.torch) setTorch(false);
+        // Phones with several rear cameras (S25 Ultra, iPhone Pro) can't focus very close.
+        // Continuous focus plus a little zoom lets you hold the phone back, where the code is sharp.
+        const tune: Record<string, unknown> = {};
+        if (caps.focusMode?.includes?.('continuous')) tune.focusMode = 'continuous';
+        if (caps.zoom?.max >= 2) {
+          zoomMax.current = Math.min(caps.zoom.max, 3);
+          tune.zoom = 2;
+          setZoom(2);
+        }
+        if (Object.keys(tune).length) await track.applyConstraints({ advanced: [tune as any] }).catch(() => {});
         const detector = await createDetector();
         const tick = async () => {
           if (stopped) return;
@@ -102,6 +122,7 @@ export function Scanner({ onClose }: { onClose: () => void }) {
       stopped = true;
       clearTimeout(timer);
       stream.current?.getTracks().forEach((t) => t.stop());
+      void wake?.release().catch(() => {});
     };
   }, [onCode]);
 
@@ -112,6 +133,16 @@ export function Scanner({ onClose }: { onClose: () => void }) {
       await track.applyConstraints({ advanced: [{ torch: !torch } as any] });
       setTorch(!torch);
     } catch { /* some phones report a torch they won't switch */ }
+  };
+
+  const cycleZoom = async () => {
+    const track = stream.current?.getVideoTracks()[0];
+    if (!track || zoom === null) return;
+    const next = zoom >= zoomMax.current ? 1 : zoom + 1;
+    try {
+      await track.applyConstraints({ advanced: [{ zoom: next } as any] });
+      setZoom(next);
+    } catch { /* leave the zoom where it was */ }
   };
 
   const resume = () => { setOutcome(null); busy.current = false; };
@@ -132,7 +163,7 @@ export function Scanner({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title={<>{L('Escanear', 'Scan')} <span className="pill">{L(`faltan ${left}`, `${left} left`)}</span></>} onClose={onClose} full>
       <div className="scanner">
-        <div className="scan-view">
+        <div className={'scan-view' + (hit ? ' hit' : '')}>
           <video ref={video} playsInline muted />
           {!camError && <div className="scan-frame"><i /></div>}
           {camError && (
@@ -144,8 +175,11 @@ export function Scanner({ onClose }: { onClose: () => void }) {
           )}
           {working && <div className="scan-working">{L('Buscando…', 'Looking up…')}</div>}
           <div className="scan-tools">
+            {zoom !== null && (
+              <button className="round-btn" onClick={cycleZoom} aria-label={L(`Zoom ${zoom}×`, `Zoom ${zoom}×`)}>{zoom}×</button>
+            )}
             {torch !== null && (
-              <button className={'round-btn' + (torch ? ' on' : '')} onClick={toggleTorch} aria-label={L('Linterna', 'Flashlight')} aria-pressed={torch}><Flashlight size={20} /></button>
+              <button className={'round-btn' + (torch ? ' on' : '')} onClick={toggleTorch} aria-label={L('Linterna', 'Flashlight')} aria-pressed={torch}><Flashlight size={22} /></button>
             )}
             <button className={'round-btn' + (manual ? ' on' : '')} onClick={() => setManual(!manual)} aria-label={L('Escribir código', 'Type code')} aria-pressed={manual}><Keyboard size={20} /></button>
           </div>
@@ -160,8 +194,8 @@ export function Scanner({ onClose }: { onClose: () => void }) {
 
         {!outcome && (
           <p className="scan-hint">
-            {L(`Apunta al código de barras. Si el producto está en la lista se marca solo, con el precio de ${storeDef(prefs.store).name} cuando se conoce.`,
-              `Point at the barcode. If the product is on the list it gets checked off, with the ${storeDef(prefs.store).name} price when it's known.`)}
+            {L(`Apunta al código de barras a un palmo de distancia. Si el producto está en la lista se marca solo, con el precio de ${storeDef(prefs.store).name} cuando se conoce.`,
+              `Point at the barcode from about a hand's width away. If the product is on the list it gets checked off, with the ${storeDef(prefs.store).name} price when it's known.`)}
           </p>
         )}
 

@@ -140,7 +140,7 @@ export function SettingsScreen() {
             <button className="btn btn-primary wide" onClick={create} disabled={busy}><Cloud size={18} /> {L('Crear lista compartida', 'Create a shared list')}</button>
             <div className="section-label">{L('¿Ya te invitaron?', 'Already invited?')}</div>
             <div className="add-bar">
-              <input value={joinCode} onChange={(e) => setJoinCode(e.target.value)} placeholder={L('Pega el enlace o el código', 'Paste the link or code')} aria-label={L('Código de invitación', 'Invite code')} />
+              <input value={joinCode} onChange={(e) => setJoinCode(e.target.value)} placeholder={L('Pega el enlace o el código', 'Paste the link or code')} aria-label={L('Código de invitación', 'Invite code')} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
               <button className="btn btn-outline" onClick={join} disabled={busy || !joinCode.trim()}>{L('Unirme', 'Join')}</button>
             </div>
           </>
@@ -179,8 +179,9 @@ export function SettingsScreen() {
       <section className="card">
         <h2><Smartphone size={18} /> {L('La app', 'The app')}</h2>
         <p className="sub">
-          {L('Android: cada cambio publicado genera un APK nuevo.', 'Android: every published change builds a new APK.')} <a href={APK_URL} target="_blank" rel="noreferrer">{L('Descargar la última versión', 'Download the latest version')}</a>
+          {L('Android: cada cambio publicado genera un APK nuevo.', 'Android: every published change builds a new APK.')}
         </p>
+        <a className="btn btn-outline wide" href={APK_URL} target="_blank" rel="noreferrer"><Download size={18} /> {L('Descargar la última versión', 'Download the latest version')}</a>
         <p className="sub">{L('iPhone: abre el enlace en Safari → Compartir → “Agregar a inicio”.', 'iPhone: open the link in Safari → Share → “Add to Home Screen”.')}</p>
         <p className="footnote">Súper Lista v{__APP_VERSION__}</p>
       </section>
