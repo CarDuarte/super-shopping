@@ -1,12 +1,13 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
-import { LIVE_STORES, storeDef } from './catalog';
+import { LIVE_STORES, SEARCH_STORES, storeDef } from './catalog';
 import { cleanEan, matchScore, sameEan } from './match';
 import type { PriceHit, StoreId } from './types';
 
 /**
  * Live prices from the stores' own online catalogs (La Colonia, Walmart and Paiz all run on the
- * same shop platform, so one reader covers the three). PriceSmart has no open catalog, so its
- * prices come from what you scan and pay there.
+ * same shop platform, so one reader covers the three). PriceSmart's site has its own product
+ * search: it gives names and prices but no barcodes, so it can be searched but a scan can't be
+ * looked up there, and its products can't be matched one-to-one with the other stores'.
  *
  * Browsers block these cross-site calls, so live lookups run in the Android app (native HTTP)
  * and on the dev server (proxy). The web version on an iPhone uses remembered prices instead.
@@ -19,24 +20,29 @@ export function livePricesAvailable(): boolean {
 const memo = new Map<string, { at: number; data: unknown }>();
 const TTL = 10 * 60 * 1000;
 
-async function getJson(store: StoreId, path: string): Promise<any> {
-  const key = store + path;
+async function getJson(store: StoreId, path: string, body?: unknown): Promise<any> {
+  const key = store + path + (body ? JSON.stringify(body) : '');
   const hit = memo.get(key);
   if (hit && Date.now() - hit.at < TTL) return hit.data;
   const host = storeDef(store).host;
   if (!host) throw new Error('no catalog');
   let data: unknown;
   if (Capacitor.isNativePlatform()) {
-    const res = await CapacitorHttp.get({
+    const res = await CapacitorHttp.request({
+      method: body ? 'POST' : 'GET',
       url: host + path,
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { data: body } : {}),
       connectTimeout: 12000,
       readTimeout: 12000,
     });
     if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
     data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
   } else if (import.meta.env.DEV) {
-    const res = await fetch(`/__px/${store}${path}`, { signal: AbortSignal.timeout(15000) });
+    const res = await fetch(`/__px/${store}${path}`, {
+      signal: AbortSignal.timeout(15000),
+      ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     data = await res.json();
   } else {
@@ -72,8 +78,48 @@ function toHit(store: StoreId, p: any): PriceHit | null {
   return best;
 }
 
+// PriceSmart's website search (the same request its own search box makes), for the Honduras clubs.
+const PS_FIELDS = 'pid,title,thumb_image,brand,slug,currency,fractionDigits,original_price_without_saving_HN,availability_HN,price_HN';
+
+async function searchPriceSmart(query: string, count: number): Promise<PriceHit[]> {
+  const host = storeDef('pricesmart').host!;
+  const text = query.trim();
+  const data = await getJson('pricesmart', '/api/br_discovery/getProductsByKeyword', [{
+    url: `${host}/es-hn/busqueda?q=${encodeURIComponent(text)}`,
+    start: 0,
+    q: text,
+    fq: [],
+    search_type: 'keyword',
+    rows: count,
+    account_id: '7024',
+    auth_key: 'ev7libhybjg5h1d1',
+    domain_key: 'pricesmart_bloomreach_io_es',
+    fl: PS_FIELDS,
+    view_id: 'HN',
+  }]);
+  const hits: PriceHit[] = [];
+  for (const d of data?.response?.docs ?? []) {
+    // Prices arrive in the smallest unit (centavos).
+    const div = 10 ** Number(d.fractionDigits ?? 2);
+    const price = Number(d.price_HN) / div;
+    if (!price || price <= 0 || String(d.availability_HN) === 'false') continue;
+    const list = Number(d.original_price_without_saving_HN) / div;
+    hits.push({
+      store: 'pricesmart',
+      name: String(d.title ?? '').replace(/\s+/g, ' ').trim(),
+      brand: d.brand || undefined,
+      price,
+      listPrice: list > price ? list : undefined,
+      image: d.thumb_image || undefined,
+      link: d.slug && d.pid ? `${host}/es-hn/producto/${d.slug}/${d.pid}` : undefined,
+    });
+  }
+  return hits;
+}
+
 /** Search one store's catalog. */
 export async function searchStore(store: StoreId, query: string, count = 12): Promise<PriceHit[]> {
+  if (store === 'pricesmart') return searchPriceSmart(query, count);
   const q = encodeURIComponent(query.trim());
   const data = await getJson(store, `/api/io/_v/api/intelligent-search/product_search/?query=${q}&count=${count}&page=1&locale=es-HN`);
   return (data?.products ?? []).map((p: any) => toHit(store, p)).filter(Boolean) as PriceHit[];
@@ -105,7 +151,7 @@ export interface StoreResult {
 /** Search every store with a live catalog at once. A store that fails doesn't sink the others. */
 export async function searchAll(query: string, count = 12): Promise<StoreResult[]> {
   return Promise.all(
-    LIVE_STORES.map(async (s) => {
+    SEARCH_STORES.map(async (s) => {
       try {
         return { store: s.id, hits: await searchStore(s.id, query, count) };
       } catch (err) {
@@ -199,14 +245,8 @@ function sharedProduct(perStore: { store: StoreId; hits: PriceHit[] }[]): Partia
  * sell the identical product (same barcode): comparing a 6-pack here with a single litre there
  * would say nothing. Other lines still show each store's closest match, marked as approximate.
  */
-export async function compareBasket(
-  items: { id: string; name: string; qty: number; ean?: string }[],
-  onProgress?: (done: number, total: number) => void,
-): Promise<BasketComparison> {
-  const lines: BasketLine[] = [];
-  let done = 0;
-  const queue = [...items];
-  const priceLine = async (item: (typeof items)[number]): Promise<BasketLine> => {
+/** Price one list entry at every store with a live catalog. */
+export async function priceLine(item: { id: string; name: string; qty: number; ean?: string }): Promise<BasketLine> {
     const line: BasketLine = { itemId: item.id, name: item.name, qty: item.qty, picks: {}, exact: false };
     let ean = item.ean;
     if (!ean) {
@@ -235,7 +275,15 @@ export async function compareBasket(
     );
     line.exact = true;
     return line;
-  };
+}
+
+export async function compareBasket(
+  items: { id: string; name: string; qty: number; ean?: string }[],
+  onProgress?: (done: number, total: number) => void,
+): Promise<BasketComparison> {
+  const lines: BasketLine[] = [];
+  let done = 0;
+  const queue = [...items];
   const worker = async () => {
     for (let item = queue.shift(); item; item = queue.shift()) {
       lines.push(await priceLine(item));

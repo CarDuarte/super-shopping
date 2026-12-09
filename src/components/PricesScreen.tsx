@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Scale, Search, Trophy } from 'lucide-react';
 import { addFromHit, bestKnownPrice, linkProduct } from '../lib/actions';
-import { LIVE_STORES, STORES, storeDef } from '../lib/catalog';
+import { LIVE_STORES, SEARCH_STORES, STORES, storeDef } from '../lib/catalog';
 import { db, useCollection } from '../lib/db';
 import { dateShort, money } from '../lib/format';
 import { useL } from '../lib/i18n';
@@ -14,7 +14,9 @@ import { Empty, Sheet, StoreDot, toast } from './ui';
 function unitPrice(hit: PriceHit): string | null {
   const size = parseSize(hit.name);
   if (!size || size.unit === 'un' || size.amount <= 0) return null;
-  return `${money(hit.price / size.amount)}/${size.unit}`;
+  // PriceSmart sells multi-packs: "12 Unidades / 946 ml" is twelve of that size.
+  const pack = Number(hit.name.match(/(\d+)\s*unidades?\s*\//i)?.[1]) || 1;
+  return `${money(hit.price / (size.amount * pack))}/${size.unit}`;
 }
 
 /** Search box plus results. Used on the Prices tab (to add to the list) and when linking a price to an item. */
@@ -83,8 +85,8 @@ export function PriceSearch(props: { initialQuery?: string; onPick: (hit: PriceH
 
       {!live && (
         <div className="notice">
-          {L('Los precios en vivo de La Colonia, Walmart y Paiz se consultan desde la app de Android. Aquí ves los precios que ya se han guardado en su lista compartida.',
-            'Live prices from La Colonia, Walmart and Paiz are fetched by the Android app. Here you see the prices already saved in your shared list.')}
+          {L('Los precios en vivo de La Colonia, Walmart, Paiz y PriceSmart se consultan desde la app de Android. Aquí ves los precios que ya se han guardado en su lista compartida.',
+            'Live prices from La Colonia, Walmart, Paiz and PriceSmart are fetched by the Android app. Here you see the prices already saved in your shared list.')}
         </div>
       )}
 
@@ -123,7 +125,7 @@ export function PriceSearch(props: { initialQuery?: string; onPick: (hit: PriceH
           <div className="filter-row">
             <div className="chips chips-scroll">
               <button className={'chip' + (filter === 'all' ? ' chip-on' : '')} onClick={() => setFilter('all')}>{L('Todas', 'All')}</button>
-              {LIVE_STORES.map((s) => (
+              {SEARCH_STORES.map((s) => (
                 <button key={s.id} className={'chip' + (filter === s.id ? ' chip-on' : '')} onClick={() => setFilter(s.id)}>
                   <StoreDot store={s.id} size={18} /> {s.name} <span className="hint">{results.find((r) => r.store === s.id)?.hits.length ?? 0}</span>
                 </button>
@@ -225,8 +227,8 @@ export function PricesScreen() {
         onPick={(hit) => { addFromHit(hit); toast(L('Agregado a la lista', 'Added to the list'), { tone: 'ok' }); }}
       />
       <p className="footnote">
-        {L('Precios del catálogo en línea de cada tienda; en el pasillo pueden variar. PriceSmart no publica un catálogo abierto: sus precios se guardan cuando escaneas o terminas una compra ahí.',
-          "Prices come from each store's online catalog; shelf prices can differ. PriceSmart doesn't publish an open catalog: its prices are saved when you scan or finish a trip there.")}
+        {L('Precios del catálogo en línea de cada tienda; en el pasillo pueden variar. PriceSmart no publica códigos de barras, así que sus productos aparecen en la búsqueda pero no se emparejan con los de las otras tiendas.',
+          "Prices come from each store's online catalog; shelf prices can differ. PriceSmart doesn't publish barcodes, so its products show up in searches but aren't matched with the other stores'.")}
       </p>
       {basket && <BasketSheet onClose={() => setBasket(false)} />}
     </div>

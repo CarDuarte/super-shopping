@@ -1,8 +1,8 @@
-import { categorize, categorizePath, storeDef } from './catalog';
+import { LIVE_STORES, categorize, categorizePath, storeDef } from './catalog';
 import { db, getAll, newId } from './db';
 import { cleanEan, matchScore, normalize, sameEan } from './match';
 import { getPrefs } from './prefs';
-import { livePricesAvailable, lookupEan, lookupEanAll } from './prices';
+import { livePricesAvailable, lookupEan, lookupEanAll, priceLine, searchStore } from './prices';
 import type { CategoryId, Item, PriceHit, Product, StoreId, Trip, TripItem } from './types';
 
 /** What the screens do to the data: add, check off, link a product, scan, finish a trip. */
@@ -35,7 +35,92 @@ export function addItem(name: string, extra: Partial<Item> = {}): Item {
     }
   }
   void db.set('items', item);
+  if (item.price === undefined && !item.checked) void autoPrice(item);
   return item;
+}
+
+// ---------- automatic prices ----------
+
+/** Items whose prices are being fetched right now, so the list can say so. */
+const pricing = new Set<string>();
+/** Items already tried this session; a product no store carries isn't asked for again and again. */
+const tried = new Set<string>();
+const pricingListeners = new Set<() => void>();
+let pricingSnapshot: ReadonlySet<string> = new Set();
+let active = 0;
+const waiting: (() => void)[] = [];
+
+function pricingChanged() {
+  pricingSnapshot = new Set(pricing);
+  pricingListeners.forEach((fn) => fn());
+}
+
+export function subscribePricing(fn: () => void): () => void {
+  pricingListeners.add(fn);
+  return () => { pricingListeners.delete(fn); };
+}
+
+export function pricingNow(): ReadonlySet<string> {
+  return pricingSnapshot;
+}
+
+/**
+ * Fetch store prices for a list item that has none, without anyone opening it. Takes the price
+ * at the store being shopped when it sells the product, otherwise the cheapest one found.
+ */
+export async function autoPrice(seed: Item): Promise<void> {
+  const itemId = seed.id;
+  if (!livePricesAvailable() || tried.has(itemId)) return;
+  tried.add(itemId);
+  pricing.add(itemId);
+  pricingChanged();
+  try {
+    // A few at a time, so a long list doesn't flood the stores.
+    if (active >= 3) await new Promise<void>((go) => waiting.push(go));
+    else active++;
+    try {
+      const fresh = () => getAll('items').find((i) => i.id === itemId);
+      // A just-added item may not have reached the shared copy yet.
+      const before = fresh() ?? seed;
+      if (!before || before.checked || before.price != null) return;
+      const shop = getPrefs().store;
+      if (storeDef(shop).searchOnly) {
+        // Shopping somewhere without barcodes (PriceSmart): take its closest product by name.
+        const hits = await searchStore(shop, before.name, 16).catch(() => []);
+        const hit = hits.find((h) => matchScore(before.name, h.name) >= 0.99);
+        const now = fresh();
+        if (!now || now.price != null) return;
+        if (hit) {
+          void db.patch('items', now.id, { price: hit.price, priceStore: hit.store });
+          return;
+        }
+      }
+      const line = await priceLine(before);
+      // The list may have changed while the stores answered: never overwrite a price someone typed.
+      const item = fresh();
+      if (!item || item.price != null) return;
+      const picks = Object.values(line.picks).filter(Boolean) as PriceHit[];
+      if (!picks.length) return;
+      const hit = line.picks[getPrefs().store] ?? picks.reduce((a, b) => (b.price < a.price ? b : a));
+      // Only tie the item to a barcode when the match is certain; otherwise just take the price.
+      if (line.exact) linkProduct(item, hit);
+      else void db.patch('items', item.id, { price: hit.price, priceStore: hit.store });
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  } catch {
+    // No connection or a store that didn't answer: the item simply stays without a price.
+  } finally {
+    pricing.delete(itemId);
+    pricingChanged();
+  }
+}
+
+/** Price everything on the list that still has no price. */
+export function autoPriceMissing(items: Item[]) {
+  for (const i of items) if (!i.checked && i.price == null) void autoPrice(i);
 }
 
 export function bestKnownPrice(p: Product, prefer: StoreId): { price: number; store: StoreId; at: number } | null {
@@ -121,7 +206,9 @@ export interface ScanInfo {
 export type ScanOutcome =
   | { kind: 'checked'; item: Item; info: ScanInfo }
   | { kind: 'already'; item: Item; info: ScanInfo }
-  | { kind: 'choose'; info: ScanInfo; candidates: Item[]; others: Item[] };
+  | { kind: 'choose'; info: ScanInfo; candidates: Item[]; others: Item[] }
+  /** Wasn't on the list, so it went straight into the cart. `ask` is the question it skipped, for Undo. */
+  | { kind: 'added'; item: Item; info: ScanInfo; ask: Extract<ScanOutcome, { kind: 'choose' }> };
 
 /**
  * Work out what a scanned barcode means for the list:
@@ -135,7 +222,7 @@ export async function resolveScan(rawEan: string, store: StoreId): Promise<ScanO
   const known = getAll('products').find((p) => sameEan(p.id, ean));
   let hit: PriceHit | null = null;
   if (livePricesAvailable()) {
-    if (storeDef(store).host) hit = await lookupEan(store, ean).catch(() => null);
+    if (LIVE_STORES.some((s) => s.id === store)) hit = await lookupEan(store, ean).catch(() => null);
     // Not sold online by this store (or shopping somewhere without a catalog): another store
     // can still tell us what the product is, just not what it costs here.
     if (!hit && !known) {

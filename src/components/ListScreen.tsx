@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Check, ChevronDown, Plus, ScanBarcode, Search, ShoppingCart, Sparkles, Trash2 } from 'lucide-react';
-import { addItem, cartTotal, finishTrip, linkProduct, setChecked } from '../lib/actions';
+import { addItem, autoPriceMissing, cartTotal, finishTrip, linkProduct, pricingNow, setChecked, subscribePricing } from '../lib/actions';
 import { CATEGORIES, categoryDef, storeDef } from '../lib/catalog';
 import { db, useCollection } from '../lib/db';
 import { dateShort, fromDateInput, money, toDateInput } from '../lib/format';
@@ -30,6 +30,9 @@ export function ListScreen() {
   const inCart = cartTotal(items);
   const toBuy = open.reduce((s, i) => s + (i.price ?? 0) * i.qty, 0);
   const unpriced = open.filter((i) => i.price == null).length;
+
+  // Anything on the list without a price gets one from the stores on its own.
+  useEffect(() => { autoPriceMissing(items); }, [items]);
 
   const now = Date.now();
   const usuals = useMemo(() => usualsDue(trips, items, now), [trips, items]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -193,6 +196,7 @@ export function ListScreen() {
 
 function ItemRow({ item, showWho, onOpen }: { item: Item; showWho: boolean; onOpen: () => void }) {
   const L = useL();
+  const fetching = useSyncExternalStore(subscribePricing, pricingNow).has(item.id) && !item.checked && item.price == null;
   return (
     <div className={'row' + (item.checked ? ' row-done' : '')} onClick={onOpen}>
       <button
@@ -207,8 +211,9 @@ function ItemRow({ item, showWho, onOpen }: { item: Item; showWho: boolean; onOp
       <div className="row-main">
         <div className="row-name">{item.name}{item.qty > 1 && <span className="times"> ×{item.qty}</span>}</div>
         {item.productName && normalize(item.productName) !== normalize(item.name) && <div className="row-meta"><span className="clip">{item.productName}</span></div>}
-        {(item.note || (!item.checked && item.price != null)) && (
+        {(item.note || fetching || (!item.checked && item.price != null)) && (
           <div className="row-meta">
+            {fetching && <span className="nowrap">{L('Buscando precio…', 'Finding price…')}</span>}
             {!item.checked && item.price != null && (
               <span className="nowrap">≈ {money(item.price * item.qty)}{item.priceStore ? ` · ${storeDef(item.priceStore).name}` : ''}</span>
             )}

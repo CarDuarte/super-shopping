@@ -7,6 +7,7 @@ const stores: Record<string, string> = {
   colonia: 'https://www.lacolonia.com',
   walmart: 'https://www.walmart.com.hn',
   paiz: 'https://www.paiz.com.hn',
+  pricesmart: 'https://www.pricesmart.com',
 };
 
 export default defineConfig({

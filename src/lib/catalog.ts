@@ -8,17 +8,22 @@ export interface StoreDef {
   color: string;
   /** Online catalog host. Stores without one get their prices from your own purchases. */
   host?: string;
+  /** The catalog can be searched by name but doesn't publish barcodes, so it can't match exact products. */
+  searchOnly?: boolean;
 }
 
 export const STORES: StoreDef[] = [
   { id: 'colonia', name: 'La Colonia', short: 'LC', color: '#d6211e', host: 'https://www.lacolonia.com' },
   { id: 'walmart', name: 'Walmart', short: 'W', color: '#0071dc', host: 'https://www.walmart.com.hn' },
   { id: 'paiz', name: 'Paiz', short: 'P', color: '#6aa329', host: 'https://www.paiz.com.hn' },
-  { id: 'pricesmart', name: 'PriceSmart', short: 'PS', color: '#1b3f94' },
+  { id: 'pricesmart', name: 'PriceSmart', short: 'PS', color: '#1b3f94', host: 'https://www.pricesmart.com', searchOnly: true },
   { id: 'other', name: 'Otro', short: '?', color: '#7a7a7a' },
 ];
 
-export const LIVE_STORES = STORES.filter((s) => s.host);
+/** Stores whose catalog can be searched by name. */
+export const SEARCH_STORES = STORES.filter((s) => s.host);
+/** Stores that also publish barcodes, so the very same product can be compared between them. */
+export const LIVE_STORES = SEARCH_STORES.filter((s) => !s.searchOnly);
 
 export function storeDef(id: StoreId): StoreDef {
   return STORES.find((s) => s.id === id) ?? STORES[STORES.length - 1];

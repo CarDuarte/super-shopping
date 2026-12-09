@@ -9,7 +9,7 @@ iPhone can share the same list.
 - **Shared list** — add items from either phone and see them appear on the other. Items are
   sorted by aisle automatically, show who added them, and accept quantities typed inline
   (`2 leche`, `tomates x3`). Works offline inside the store and syncs when the signal returns.
-- **Live prices** — searches the online catalogs of **La Colonia, Walmart and Paiz** at once.
+- **Live prices** — searches the online catalogs of **La Colonia, Walmart, Paiz and PriceSmart** at once.
   The same product (matched by barcode) is shown side by side with the cheapest store marked.
 - **Where is my list cheapest?** — prices the whole list at the three stores and totals only the
   identical products all three sell, so the comparison is like for like.

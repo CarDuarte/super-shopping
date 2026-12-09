@@ -60,6 +60,14 @@ export function Scanner({ onClose }: { onClose: () => void }) {
     try {
       const result = await resolveScan(ean, prefs.store);
       setNewName('');
+      // A recognised product that looks like nothing on the list goes straight into the cart.
+      // If it could be one of the list items, or has no name yet, the person decides.
+      if (result.kind === 'choose' && result.info.name && result.candidates.length === 0) {
+        const item = addScannedToCart(result.info, prefs.store);
+        setOutcome({ kind: 'added', item, info: result.info, ask: result });
+        busy.current = false;
+        return;
+      }
       setOutcome(result);
       // A "choose" result waits for the person; anything else keeps the camera scanning.
       if (result.kind !== 'choose') busy.current = false;
@@ -194,8 +202,8 @@ export function Scanner({ onClose }: { onClose: () => void }) {
 
         {!outcome && (
           <p className="scan-hint">
-            {L(`Apunta al código de barras a un palmo de distancia. Si el producto está en la lista se marca solo, con el precio de ${storeDef(prefs.store).name} cuando se conoce.`,
-              `Point at the barcode from about a hand's width away. If the product is on the list it gets checked off, with the ${storeDef(prefs.store).name} price when it's known.`)}
+            {L(`Apunta al código de barras a un palmo de distancia. Si el producto está en la lista se marca solo, con el precio de ${storeDef(prefs.store).name} cuando se conoce; si no está, se agrega al carrito.`,
+              `Point at the barcode from about a hand's width away. If the product is on the list it gets checked off, with the ${storeDef(prefs.store).name} price when it's known; if it isn't, it's added to the cart.`)}
           </p>
         )}
 
@@ -215,6 +223,15 @@ export function Scanner({ onClose }: { onClose: () => void }) {
                 <Check size={18} strokeWidth={3} />
                 <span className="grow">{L(`Marcado: ${outcome.item.name}`, `Checked off: ${outcome.item.name}`)}</span>
                 <button className="link" onClick={() => { setChecked(outcome.item, false); resume(); }}>{L('Deshacer', 'Undo')}</button>
+              </div>
+            )}
+
+            {outcome.kind === 'added' && (
+              <div className="scan-status ok">
+                <Check size={18} strokeWidth={3} />
+                <span className="grow">{L('No estaba en la lista: agregado al carrito', "Wasn't on the list: added to the cart")}</span>
+                {/* Undo takes it back out and asks instead, in case it was one of the list items after all. */}
+                <button className="link" onClick={() => { void db.remove('items', outcome.item.id); busy.current = true; setOutcome(outcome.ask); }}>{L('Deshacer', 'Undo')}</button>
               </div>
             )}
 
