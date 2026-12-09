@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Súper Lista: a household's data lives under a long random code.
+    // Knowing the code (it travels in the invite link) is what grants access;
+    // nothing here lets anyone list the codes that exist.
+    match /households/{code}/{collection}/{doc} {
+      allow read, write: if code.size() >= 20
+        && collection in ['items', 'trips', 'products', 'meta'];
+    }
+  }
+}

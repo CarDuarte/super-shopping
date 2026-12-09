@@ -1,0 +1,224 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Flashlight, Keyboard, Plus, X } from 'lucide-react';
+import { addScannedToCart, checkOffWithScan, resolveScan, setChecked, type ScanOutcome } from '../lib/actions';
+import { categoryDef, storeDef } from '../lib/catalog';
+import { db, useCollection } from '../lib/db';
+import { money } from '../lib/format';
+import { useL } from '../lib/i18n';
+import { cleanEan } from '../lib/match';
+import { usePrefs } from '../lib/prefs';
+import type { Item } from '../lib/types';
+import { Sheet } from './ui';
+
+/** Product barcodes only; QR codes and the like on packaging are ignored. */
+const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e'] as const;
+
+interface Detector { detect(source: HTMLVideoElement): Promise<{ rawValue: string }[]> }
+
+async function createDetector(): Promise<Detector> {
+  const [{ BarcodeDetector, prepareZXingModule }, wasm] = await Promise.all([
+    import('barcode-detector/ponyfill'),
+    import('zxing-wasm/reader/zxing_reader.wasm?url'),
+  ]);
+  // Ship the decoder inside the app instead of fetching it from a CDN: no signal needed in the store.
+  prepareZXingModule({ overrides: { locateFile: (path: string, prefix: string) => (path.endsWith('.wasm') ? wasm.default : prefix + path) } });
+  return new BarcodeDetector({ formats: [...FORMATS] });
+}
+
+export function Scanner({ onClose }: { onClose: () => void }) {
+  const L = useL();
+  const prefs = usePrefs();
+  const items = useCollection('items');
+  const video = useRef<HTMLVideoElement>(null);
+  const stream = useRef<MediaStream | null>(null);
+  const busy = useRef(false);
+  const last = useRef({ code: '', at: 0 });
+  const [camError, setCamError] = useState('');
+  const [torch, setTorch] = useState<boolean | null>(null);
+  const [outcome, setOutcome] = useState<ScanOutcome | null>(null);
+  const [working, setWorking] = useState(false);
+  const [manual, setManual] = useState(false);
+  const [code, setCode] = useState('');
+  const [newName, setNewName] = useState('');
+  const left = items.filter((i) => !i.checked).length;
+
+  const onCode = useCallback(async (raw: string) => {
+    const ean = cleanEan(raw);
+    if (ean.length < 7 || busy.current) return;
+    // The camera keeps seeing the same package for a moment; don't count it twice.
+    if (last.current.code === ean && Date.now() - last.current.at < 3500) return;
+    last.current = { code: ean, at: Date.now() };
+    busy.current = true;
+    setWorking(true);
+    navigator.vibrate?.(50);
+    try {
+      const result = await resolveScan(ean, prefs.store);
+      setNewName('');
+      setOutcome(result);
+      // A "choose" result waits for the person; anything else keeps the camera scanning.
+      if (result.kind !== 'choose') busy.current = false;
+    } catch {
+      busy.current = false;
+    } finally {
+      setWorking(false);
+    }
+  }, [prefs.store]);
+
+  useEffect(() => {
+    let stopped = false;
+    let timer = 0;
+    (async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('no-camera');
+        const s = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        });
+        if (stopped) { s.getTracks().forEach((t) => t.stop()); return; }
+        stream.current = s;
+        const v = video.current!;
+        v.srcObject = s;
+        await v.play().catch(() => {});
+        const track = s.getVideoTracks()[0];
+        if ((track.getCapabilities?.() as any)?.torch) setTorch(false);
+        const detector = await createDetector();
+        const tick = async () => {
+          if (stopped) return;
+          if (!busy.current && v.readyState >= 2) {
+            try {
+              const found = await detector.detect(v);
+              if (found[0]) void onCode(found[0].rawValue);
+            } catch { /* a frame that can't be read is fine; try the next one */ }
+          }
+          timer = window.setTimeout(tick, 180);
+        };
+        void tick();
+      } catch (err) {
+        setCamError(err instanceof Error ? err.name || err.message : 'error');
+        setManual(true);
+      }
+    })();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      stream.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, [onCode]);
+
+  const toggleTorch = async () => {
+    const track = stream.current?.getVideoTracks()[0];
+    if (!track) return;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: !torch } as any] });
+      setTorch(!torch);
+    } catch { /* some phones report a torch they won't switch */ }
+  };
+
+  const resume = () => { setOutcome(null); busy.current = false; };
+  const choose = (item: Item) => {
+    if (outcome?.kind !== 'choose') return;
+    checkOffWithScan(item, outcome.info, prefs.store);
+    setOutcome({ kind: 'checked', item, info: outcome.info });
+    busy.current = false;
+  };
+  const addNew = () => {
+    if (outcome?.kind !== 'choose') return;
+    const item = addScannedToCart(outcome.info, prefs.store, newName);
+    setOutcome({ kind: 'checked', item, info: outcome.info });
+    busy.current = false;
+  };
+
+  const info = outcome?.info;
+  return (
+    <Sheet title={<>{L('Escanear', 'Scan')} <span className="pill">{L(`faltan ${left}`, `${left} left`)}</span></>} onClose={onClose} full>
+      <div className="scanner">
+        <div className="scan-view">
+          <video ref={video} playsInline muted />
+          {!camError && <div className="scan-frame"><i /></div>}
+          {camError && (
+            <div className="scan-error">
+              📷 {camError === 'NotAllowedError'
+                ? L('Sin permiso para usar la cámara. Actívalo en los ajustes del teléfono, o escribe el código abajo.', 'No permission to use the camera. Turn it on in the phone settings, or type the code below.')
+                : L('No se pudo abrir la cámara. Puedes escribir el código abajo.', "Couldn't open the camera. You can type the code below.")}
+            </div>
+          )}
+          {working && <div className="scan-working">{L('Buscando…', 'Looking up…')}</div>}
+          <div className="scan-tools">
+            {torch !== null && (
+              <button className={'round-btn' + (torch ? ' on' : '')} onClick={toggleTorch} aria-label={L('Linterna', 'Flashlight')} aria-pressed={torch}><Flashlight size={20} /></button>
+            )}
+            <button className={'round-btn' + (manual ? ' on' : '')} onClick={() => setManual(!manual)} aria-label={L('Escribir código', 'Type code')} aria-pressed={manual}><Keyboard size={20} /></button>
+          </div>
+        </div>
+
+        {manual && (
+          <form className="add-bar" onSubmit={(e) => { e.preventDefault(); last.current = { code: '', at: 0 }; void onCode(code); setCode(''); }}>
+            <input inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} placeholder={L('Código de barras', 'Barcode number')} aria-label={L('Código de barras', 'Barcode number')} />
+            <button className="btn btn-primary" type="submit" disabled={cleanEan(code).length < 7}>{L('Buscar', 'Look up')}</button>
+          </form>
+        )}
+
+        {!outcome && (
+          <p className="scan-hint">
+            {L(`Apunta al código de barras. Si el producto está en la lista se marca solo, con el precio de ${storeDef(prefs.store).name} cuando se conoce.`,
+              `Point at the barcode. If the product is on the list it gets checked off, with the ${storeDef(prefs.store).name} price when it's known.`)}
+          </p>
+        )}
+
+        {outcome && info && (
+          <div className={'scan-result ' + outcome.kind}>
+            <div className="scan-product">
+              {info.image && <img src={info.image} alt="" />}
+              <div className="grow">
+                <div className="row-name">{info.name ?? L('Producto no reconocido', 'Unrecognised product')}</div>
+                <div className="hint">{info.brand ? info.brand + ' · ' : ''}{info.ean}</div>
+              </div>
+              {info.price ? <b className="scan-price">{money(info.price)}</b> : null}
+            </div>
+
+            {outcome.kind === 'checked' && (
+              <div className="scan-status ok">
+                <Check size={18} strokeWidth={3} />
+                <span className="grow">{L(`Marcado: ${outcome.item.name}`, `Checked off: ${outcome.item.name}`)}</span>
+                <button className="link" onClick={() => { setChecked(outcome.item, false); resume(); }}>{L('Deshacer', 'Undo')}</button>
+              </div>
+            )}
+
+            {outcome.kind === 'already' && (
+              <div className="scan-status">
+                <span className="grow">{L(`Ya está en el carrito (×${outcome.item.qty})`, `Already in the cart (×${outcome.item.qty})`)}</span>
+                <button className="btn btn-outline btn-sm" onClick={() => { void db.patch('items', outcome.item.id, { qty: outcome.item.qty + 1 }); resume(); }}><Plus size={16} /> {L('Uno más', 'One more')}</button>
+                <button className="icon-btn" onClick={resume} aria-label={L('Cerrar', 'Dismiss')}><X size={18} /></button>
+              </div>
+            )}
+
+            {outcome.kind === 'choose' && (
+              <div className="scan-choose">
+                {outcome.candidates.length + outcome.others.length > 0 && (
+                  <>
+                    <div className="section-label">{L('¿Cuál de la lista es?', 'Which list item is it?')}</div>
+                    <div className="choose-list">
+                      {[...outcome.candidates, ...outcome.others].map((i, idx) => (
+                        <button key={i.id} className={idx < outcome.candidates.length ? 'likely' : ''} onClick={() => choose(i)}>
+                          {categoryDef(i.category).emoji} {i.name}{i.qty > 1 ? ` ×${i.qty}` : ''}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+                <div className="section-label">{L('¿No estaba en la lista?', 'Not on the list?')}</div>
+                {!info.name && (
+                  <input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={L('Nombre del producto', 'Product name')} aria-label={L('Nombre del producto', 'Product name')} />
+                )}
+                <div className="btn-row">
+                  <button className="btn btn-primary grow" onClick={addNew} disabled={!info.name && !newName.trim()}><Plus size={18} /> {L('Agregar al carrito', 'Add to cart')}</button>
+                  <button className="btn btn-outline" onClick={resume}>{L('Ignorar', 'Skip')}</button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Sheet>
+  );
+}

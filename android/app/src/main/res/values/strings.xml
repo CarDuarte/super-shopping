@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Súper Lista</string>
+    <string name="title_activity_main">Súper Lista</string>
+    <string name="package_name">hn.duarte.supershopping</string>
+    <string name="custom_url_scheme">hn.duarte.supershopping</string>
+</resources>

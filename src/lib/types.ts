@@ -1,0 +1,78 @@
+export type StoreId = 'colonia' | 'walmart' | 'paiz' | 'pricesmart' | 'other';
+
+export type CategoryId =
+  | 'produce' | 'meat' | 'dairy' | 'bakery' | 'pantry' | 'drinks' | 'snacks'
+  | 'frozen' | 'cleaning' | 'personal' | 'baby' | 'pets' | 'home' | 'other';
+
+/** One line on the shared shopping list. */
+export interface Item {
+  id: string;
+  name: string;
+  qty: number;
+  category: CategoryId;
+  note?: string;
+  addedBy: string;
+  createdAt: number;
+  checked: boolean;
+  checkedAt?: number;
+  /** Price for one unit, in lempiras. */
+  price?: number;
+  /** Where that price came from. */
+  priceStore?: StoreId;
+  ean?: string;
+  productName?: string;
+  image?: string;
+}
+
+export interface TripItem {
+  name: string;
+  qty: number;
+  price: number;
+  category: CategoryId;
+  ean?: string;
+  productName?: string;
+  addedBy?: string;
+}
+
+/** A finished shopping trip. */
+export interface Trip {
+  id: string;
+  date: number;
+  store: StoreId;
+  items: TripItem[];
+  /** What was actually paid. Equals the item sum unless a receipt total was entered. */
+  total: number;
+  by: string;
+  demo?: boolean;
+}
+
+/** A product the household has seen: scanned, picked from a price search or bought. */
+export interface Product {
+  /** Barcode, used as the document id. */
+  id: string;
+  name: string;
+  brand?: string;
+  image?: string;
+  category?: CategoryId;
+  /** The list wording this product was matched to, e.g. "leche". */
+  alias?: string;
+  prices?: Partial<Record<StoreId, { price: number; at: number }>>;
+}
+
+export interface SharedSettings {
+  id: 'settings';
+  monthlyBudget?: number;
+}
+
+/** A live price found in a store's online catalog. */
+export interface PriceHit {
+  store: StoreId;
+  name: string;
+  brand?: string;
+  ean?: string;
+  price: number;
+  listPrice?: number;
+  image?: string;
+  link?: string;
+  categoryPath?: string;
+}
