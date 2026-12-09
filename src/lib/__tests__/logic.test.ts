@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { categorize, categorizePath } from '../catalog';
 import { budgetStatus, byCategory, byMonth, priceChanges, summarize, topProducts, usualsDue } from '../insights';
 import { matchScore, parseEntry, parseSize, sameEan } from '../match';
+import { isValidHouseholdCode, newHouseholdCode } from '../db';
 import { groupByProduct } from '../prices';
 import type { Trip } from '../types';
 
@@ -117,5 +118,14 @@ describe('price comparison', () => {
     expect(r.compared[0].offers.map((o) => o.store)).toEqual(['walmart', 'colonia']);
     expect(r.compared[0].spread).toBeCloseTo(1.55);
     expect(r.single.map((h) => h.name)).toEqual(['Otra']);
+  });
+});
+
+describe('sharing', () => {
+  it('generates household codes the database rules accept (20+ characters)', () => {
+    const code = newHouseholdCode();
+    expect(code.length).toBeGreaterThanOrEqual(20);
+    expect(isValidHouseholdCode(code)).toBe(true);
+    expect(newHouseholdCode()).not.toBe(code);
   });
 });

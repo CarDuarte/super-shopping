@@ -137,7 +137,8 @@ export function newId(): string {
 
 /** A long random code. Knowing it is what grants access to a household, so it must not be guessable. */
 export function newHouseholdCode(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  // 24 characters from a 32-letter alphabet: 120 bits. The database rules require at least 20.
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
   return Array.from(bytes, (b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
 }
 
