@@ -10,6 +10,8 @@ export interface Prefs {
   store: StoreId;
   tripBudget: number;
   onboarded: boolean;
+  /** Keep the screen on while there are things in the cart. */
+  awake: boolean;
 }
 
 const KEY = 'ss:prefs';
@@ -23,6 +25,7 @@ function load(): Prefs {
     store: 'colonia',
     tripBudget: 0,
     onboarded: false,
+    awake: true,
   };
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') };

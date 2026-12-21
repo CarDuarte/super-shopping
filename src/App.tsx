@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor, SystemBars, SystemBarsStyle, SystemBarType } from '@capacitor/core';
-import { BarChart3, Cloud, CloudOff, ListChecks, Settings, Tag } from 'lucide-react';
+import { BarChart3, ListChecks, Settings, Tag } from 'lucide-react';
 import { ListScreen } from './components/ListScreen';
 import { PricesScreen } from './components/PricesScreen';
 import { extractCode, SettingsScreen } from './components/SettingsScreen';
 import { SpendingScreen } from './components/SpendingScreen';
 import { handleBack, Sheet, Toasts, toast } from './components/ui';
-import { connectHousehold, isValidHouseholdCode, useCollection, useSyncState } from './lib/db';
+import { connectHousehold, isValidHouseholdCode, useCollection } from './lib/db';
 import { isFirebaseConfigured } from './lib/firebase-config';
 import { useL } from './lib/i18n';
 import { getPrefs, setPrefs, usePrefs } from './lib/prefs';
@@ -23,7 +23,6 @@ function pendingInvite(): string {
 export function App() {
   const L = useL();
   const prefs = usePrefs();
-  const sync = useSyncState();
   const items = useCollection('items');
   const [tab, setTab] = useState<Tab>('list');
   const [invite, setInvite] = useState(pendingInvite);
@@ -42,6 +41,8 @@ export function App() {
     const dark = prefs.theme === 'dark' || (prefs.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.documentElement.lang = prefs.lang;
+    // The browser's own bar matches the top of the page.
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0a1d15' : '#07593a');
     if (Capacitor.isNativePlatform()) {
       // Light icons over the green header always; the gesture bar follows the theme.
       void SystemBars.setStyle({ style: SystemBarsStyle.Dark, bar: SystemBarType.StatusBar }).catch(() => {});
@@ -79,21 +80,13 @@ export function App() {
     ['settings', L('Ajustes', 'Settings'), Settings],
   ];
   const needsName = !prefs.onboarded && !invite;
+  const go = (to: Tab) => { setTab(to); window.scrollTo(0, 0); };
 
   return (
     <div className="app">
-      <header className="topbar">
-        <h1>🛒 Súper Lista</h1>
-        {prefs.household && (
-          <span className={'sync ' + sync.state} title={sync.state}>
-            {sync.state === 'synced' ? <Cloud size={18} /> : <CloudOff size={18} />}
-            <span>{sync.state === 'synced' ? L('Compartida', 'Shared') : sync.state === 'connecting' ? L('Conectando', 'Connecting') : L('Sin conexión', 'Offline')}</span>
-          </span>
-        )}
-      </header>
-
+      <div className="statusbar" aria-hidden="true" />
       <main>
-        {tab === 'list' && <ListScreen />}
+        {tab === 'list' && <ListScreen onSpending={() => go('spending')} />}
         {tab === 'prices' && <PricesScreen />}
         {tab === 'spending' && <SpendingScreen />}
         {tab === 'settings' && <SettingsScreen />}
@@ -101,7 +94,7 @@ export function App() {
 
       <nav className="tabbar">
         {tabs.map(([id, label, Icon]) => (
-          <button key={id} className={tab === id ? 'on' : ''} onClick={() => { setTab(id); window.scrollTo(0, 0); }} aria-current={tab === id ? 'page' : undefined}>
+          <button key={id} className={tab === id ? 'on' : ''} onClick={() => go(id)} aria-current={tab === id ? 'page' : undefined}>
             <span className="tab-icon">
               <Icon size={22} />
               {id === 'list' && openCount > 0 && <i>{openCount}</i>}
@@ -112,7 +105,7 @@ export function App() {
       </nav>
 
       {needsName && (
-        <Sheet title={L('¡Hola! 👋', 'Hi! 👋')} onClose={() => setPrefs({ onboarded: true })}>
+        <Sheet title={L('¡Hola!', 'Hi!')} onClose={() => setPrefs({ onboarded: true })}>
           <p className="lead">{L('¿Cómo te llamas? Así se sabe quién agregó cada cosa a la lista.', 'What should we call you? That way everyone knows who added what.')}</p>
           <form onSubmit={(e) => { e.preventDefault(); setPrefs({ name: name.trim(), onboarded: true }); }}>
             <label className="field"><span>{L('Tu nombre', 'Your name')}</span><input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>

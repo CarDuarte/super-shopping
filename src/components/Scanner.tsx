@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Flashlight, Keyboard, Plus, X } from 'lucide-react';
 import { addScannedToCart, checkOffWithScan, resolveScan, setChecked, type ScanOutcome } from '../lib/actions';
-import { categoryDef, storeDef } from '../lib/catalog';
+import { storeDef } from '../lib/catalog';
 import { db, useCollection } from '../lib/db';
 import { money } from '../lib/format';
 import { useL } from '../lib/i18n';
 import { cleanEan } from '../lib/match';
 import { usePrefs } from '../lib/prefs';
 import type { Item } from '../lib/types';
+import { AisleIcon } from './art';
 import { Sheet } from './ui';
 
 /** Product barcodes only; QR codes and the like on packaging are ignored. */
@@ -176,7 +177,7 @@ export function Scanner({ onClose }: { onClose: () => void }) {
           {!camError && <div className="scan-frame"><i /></div>}
           {camError && (
             <div className="scan-error">
-              📷 {camError === 'NotAllowedError'
+              {camError === 'NotAllowedError'
                 ? L('Sin permiso para usar la cámara. Actívalo en los ajustes del teléfono, o escribe el código abajo.', 'No permission to use the camera. Turn it on in the phone settings, or type the code below.')
                 : L('No se pudo abrir la cámara. Puedes escribir el código abajo.', "Couldn't open the camera. You can type the code below.")}
             </div>
@@ -251,7 +252,7 @@ export function Scanner({ onClose }: { onClose: () => void }) {
                     <div className="choose-list">
                       {[...outcome.candidates, ...outcome.others].map((i, idx) => (
                         <button key={i.id} className={idx < outcome.candidates.length ? 'likely' : ''} onClick={() => choose(i)}>
-                          {categoryDef(i.category).emoji} {i.name}{i.qty > 1 ? ` ×${i.qty}` : ''}
+                          <AisleIcon id={i.category} size={1.35} bare /> {i.name}{i.qty > 1 ? ` ×${i.qty}` : ''}
                         </button>
                       ))}
                     </div>

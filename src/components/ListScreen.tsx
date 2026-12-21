@@ -1,202 +1,273 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Check, ChevronDown, Plus, ScanBarcode, Search, ShoppingCart, Sparkles, Trash2 } from 'lucide-react';
-import { addItem, autoPriceMissing, cartTotal, finishTrip, linkProduct, pricingNow, setChecked, subscribePricing } from '../lib/actions';
-import { CATEGORIES, categoryDef, storeDef } from '../lib/catalog';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { AlertTriangle, Check, ChevronDown, Pencil, Plus, ScanBarcode, ShoppingCart, Sparkles, StickyNote } from 'lucide-react';
+import { addItem, autoPriceMissing, cartTotal, pricingNow, setChecked, subscribePricing } from '../lib/actions';
+import { useAwake } from '../lib/awake';
+import { categoryDef, storeDef } from '../lib/catalog';
 import { db, useCollection } from '../lib/db';
-import { dateShort, fromDateInput, money, toDateInput } from '../lib/format';
-import { useL } from '../lib/i18n';
-import { budgetStatus, knownNames, usualsDue } from '../lib/insights';
-import { normalize, parseEntry } from '../lib/match';
-import { setPrefs, usePrefs } from '../lib/prefs';
-import type { CategoryId, Item } from '../lib/types';
-import { PriceSearch } from './PricesScreen';
+import { money } from '../lib/format';
+import { useL, type Tr } from '../lib/i18n';
+import { budgetStatus, usualsDue, type Usual } from '../lib/insights';
+import { normalize } from '../lib/match';
+import { judgePrice, memoryOf, type Verdict } from '../lib/memory';
+import { usePrefs } from '../lib/prefs';
+import { aisleOrder } from '../lib/route';
+import type { CategoryId, Item, Trip } from '../lib/types';
+import { AddSheet } from './AddSheet';
+import { AisleIcon, Basket } from './art';
+import { BudgetSheet, CheckoutSheet, ItemSheet, StoreSheet } from './ListSheets';
+import { Receipt } from './Receipt';
 import { Scanner } from './Scanner';
-import { Avatar, Empty, PriceInput, Qty, Sheet, StoreChips, StoreDot, toast } from './ui';
+import { Avatar, Empty, Header, PriceInput, PriceNote, Qty, StoreDot } from './ui';
 
-export function ListScreen() {
+/** Something in the cart this recently means someone is walking the store right now. */
+const SHOPPING = 45 * 60000;
+
+export function ListScreen({ onSpending }: { onSpending: () => void }) {
   const L = useL();
   const prefs = usePrefs();
   const items = useCollection('items');
   const trips = useCollection('trips');
   const settings = useCollection('meta').find((m) => m.id === 'settings');
-  const [text, setText] = useState('');
+  const [open, setOpen] = useState<'add' | 'store' | 'budget' | 'checkout' | 'scan' | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const [checkout, setCheckout] = useState(false);
-  const [scanning, setScanning] = useState(false);
   const [cartOpen, setCartOpen] = useState(true);
-
-  const open = items.filter((i) => !i.checked).sort((a, b) => a.createdAt - b.createdAt);
-  const cart = items.filter((i) => i.checked).sort((a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0));
-  const inCart = cartTotal(items);
-  const toBuy = open.reduce((s, i) => s + (i.price ?? 0) * i.qty, 0);
-  const unpriced = open.filter((i) => i.price == null).length;
+  const [paid, setPaid] = useState<{ trip: Trip; budget: number } | null>(null);
+  const now = useMinute();
+  const held = useHeld(items);
 
   // Anything on the list without a price gets one from the stores on its own.
   useEffect(() => { autoPriceMissing(items); }, [items]);
 
-  const now = Date.now();
-  const usuals = useMemo(() => usualsDue(trips, items, now), [trips, items]); // eslint-disable-line react-hooks/exhaustive-deps
-  const names = useMemo(() => knownNames(trips), [trips]);
-  const suggestions = useMemo(() => {
-    const q = normalize(parseEntry(text).name);
-    if (q.length < 2) return [];
-    const onList = new Set(items.map((i) => normalize(i.name)));
-    return names.filter((n) => normalize(n.name).includes(q) && !onList.has(normalize(n.name))).slice(0, 4);
-  }, [text, names, items]);
+  const todo = items.filter((i) => !i.checked || held.has(i.id)).sort((a, b) => a.createdAt - b.createdAt);
+  const cart = items.filter((i) => i.checked && !held.has(i.id)).sort((a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0));
+  const inCart = cartTotal(items);
+  const left = items.filter((i) => !i.checked);
+  const toBuy = left.reduce((s, i) => s + (i.price ?? 0) * i.qty, 0);
+  const picked = items.length - left.length;
+  useAwake(prefs.awake && items.some((i) => i.checked && now - (i.checkedAt ?? 0) < SHOPPING));
 
-  const submit = (raw = text) => {
-    const { name, qty } = parseEntry(raw);
-    if (!name) return;
-    const dup = open.find((i) => normalize(i.name) === normalize(name));
-    if (dup) {
-      void db.patch('items', dup.id, { qty: dup.qty + qty });
-      toast(L(`${dup.name}: ahora ${dup.qty + qty}`, `${dup.name}: now ${dup.qty + qty}`));
-    } else {
-      const known = names.find((n) => normalize(n.name) === normalize(name));
-      addItem(name, { qty, ...(known ? { category: known.category, price: known.price } : {}) });
-    }
-    setText('');
-  };
-
-  const budget = prefs.tripBudget;
-  const over = budget > 0 && inCart > budget;
+  const { order, learnedFrom } = useMemo(() => aisleOrder(trips, prefs.store), [trips, prefs.store]);
+  const aisles = order.filter((id) => items.some((i) => i.category === id));
+  const memory = memoryOf(trips);
+  const verdict = (i: Item) => judgePrice(memory, i, prefs.store, now);
+  const usuals = useMemo(() => usualsDue(trips, items, now), [trips, items, now]);
   const month = settings?.monthlyBudget ? budgetStatus(trips, settings.monthlyBudget, now) : null;
   const editingItem = items.find((i) => i.id === editing);
   // Initials only earn their space when more than one person is adding things.
   const showWho = new Set(items.map((i) => i.addedBy)).size > 1;
+  const store = prefs.store === 'other' ? L('Otra tienda', 'Another store') : storeDef(prefs.store).name;
+  const goTo = (id: CategoryId) => document.getElementById('aisle-' + id)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 
   return (
-    <div className="screen">
-      <section className="card summary">
-        <div className="summary-row">
-          <div>
-            <div className="label">{L('En el carrito', 'In the cart')}</div>
-            <div className={'big' + (over ? ' over' : '')}>{money(inCart)}</div>
-          </div>
-          <div className="right">
-            <div className="label">{L('Falta por comprar', 'Still to buy')}</div>
-            <div className="mid">≈ {money(toBuy)}</div>
-            {unpriced > 0 && <div className="hint">{L(`${unpriced} sin precio`, `${unpriced} without a price`)}</div>}
-          </div>
-        </div>
-        {budget > 0 && (
-          <div className="meter-wrap">
-            <div className="meter" role="progressbar" aria-valuenow={Math.round((inCart / budget) * 100)} aria-valuemin={0} aria-valuemax={100}>
-              <div className={'meter-fill' + (over ? ' crit' : inCart + toBuy > budget ? ' warn' : '')} style={{ width: Math.min(100, (inCart / budget) * 100) + '%' }} />
-            </div>
-            <div className="hint">
-              {over
-                ? L(`⚠ Te pasaste por ${money(inCart - budget)}`, `⚠ Over by ${money(inCart - budget)}`)
-                : inCart + toBuy > budget
-                  ? L(`⚠ La lista completa pasaría el presupuesto por ${money(inCart + toBuy - budget)}`, `⚠ The full list would go over by ${money(inCart + toBuy - budget)}`)
-                  : L(`Quedan ${money(budget - inCart)} de ${money(budget, 0)}`, `${money(budget - inCart)} left of ${money(budget, 0)}`)}
-            </div>
-          </div>
-        )}
-        <div className="summary-foot">
-          <label className="inline-field">
-            {L('Presupuesto de hoy', "Today's budget")}
-            <PriceInput value={budget || undefined} placeholder="—" onCommit={(v) => setPrefs({ tripBudget: v ?? 0 })} ariaLabel={L('Presupuesto de hoy', "Today's budget")} />
-          </label>
-          {month && (
-            <span className="hint">
-              {L('Mes:', 'Month:')} {month.left >= 0 ? L(`quedan ${money(month.left, 0)}`, `${money(month.left, 0)} left`) : L(`excedido ${money(-month.left, 0)}`, `over by ${money(-month.left, 0)}`)}
-            </span>
-          )}
-        </div>
-      </section>
+    <>
+      <Header
+        left={
+          <button className="store-pick" onClick={() => setOpen('store')} aria-haspopup="dialog" aria-label={L(`Comprando en ${store}. Cambiar de tienda`, `Shopping at ${store}. Change store`)}>
+            <StoreDot store={prefs.store} size={24} /> <b>{store}</b> <ChevronDown size={18} />
+          </button>
+        }
+      >
+        <Money items={items} inCart={inCart} toBuy={toBuy} budget={prefs.tripBudget} monthLeft={month?.left ?? null} onBudget={() => setOpen('budget')} />
+      </Header>
 
-      <div className="section-label">{L('Comprando en', 'Shopping at')}</div>
-      <StoreChips value={prefs.store} onChange={(store) => setPrefs({ store })} otherLabel={L('Otro', 'Other')} scroll />
-
-      <form className="add-bar" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-        <input
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={L('Agregar… ej. “2 leche”', 'Add… e.g. “2 milk”')}
-          aria-label={L('Agregar producto', 'Add item')}
-          enterKeyHint="done"
-          autoComplete="off"
-        />
-        <button type="submit" className="btn btn-primary btn-square" aria-label={L('Agregar', 'Add')} disabled={!text.trim()}><Plus size={22} /></button>
-      </form>
-      {suggestions.length > 0 && (
-        <div className="suggest">
-          {suggestions.map((s) => (
-            <button key={s.name} onClick={() => submit(s.name)}>
-              <span>{categoryDef(s.category).emoji} {s.name}</span>
-              <span className="hint">{money(s.price)}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {usuals.length > 0 && !text && (
-        <div className="usuals">
-          <div className="section-label"><Sparkles size={14} /> {L('Sueles comprar', 'You usually buy')}</div>
-          <div className="chips chips-scroll">
-            {usuals.map((u) => (
-              <button key={u.name} className="chip" onClick={() => addItem(u.name, { category: u.category, price: u.lastPrice, ean: u.ean })}>
-                <Plus size={14} /> {u.name}
-                <span className="hint">{L(`hace ${Math.round(u.daysSince)} d`, `${Math.round(u.daysSince)} d ago`)}</span>
+      {aisles.length > 2 && (
+        <nav className="rail" aria-label={L('Pasillos', 'Aisles')}>
+          {aisles.map((id, i) => {
+            const n = left.filter((x) => x.category === id).length;
+            const next = n > 0 && aisles.slice(0, i).every((a) => !left.some((x) => x.category === a));
+            const name = L(categoryDef(id).es, categoryDef(id).en);
+            return (
+              <button key={id} className={'stop' + (n ? '' : ' stop-done') + (next ? ' stop-next' : '')} disabled={!n} onClick={() => goTo(id)}
+                aria-label={n ? L(`${name}: faltan ${n}`, `${name}: ${n} left`) : L(`${name}: listo`, `${name}: done`)}>
+                <AisleIcon id={id} size={2.6} />
+                <i>{n || <Check size={12} strokeWidth={4} />}</i>
               </button>
-            ))}
-          </div>
-        </div>
+            );
+          })}
+        </nav>
       )}
 
-      {items.length === 0 && (
-        <Empty emoji="🛒" title={L('La lista está vacía', 'The list is empty')}>
-          {L('Escribe arriba lo que necesitas. Quien comparta la lista contigo lo verá al instante.', 'Type what you need above. Whoever shares the list with you sees it right away.')}
-        </Empty>
-      )}
+      <div className="screen">
+        {learnedFrom > 0 && aisles.length > 2 && left.length > 0 && (
+          <p className="route-note"><Sparkles size={14} /> {L(`En el orden en que recorres ${store}`, `In the order you walk ${store}`)}</p>
+        )}
 
-      {CATEGORIES.map((cat) => {
-        const group = open.filter((i) => i.category === cat.id);
-        if (!group.length) return null;
-        return (
-          <section key={cat.id} className="group">
-            <h2 className="group-title">{cat.emoji} {L(cat.es, cat.en)} <span>{group.length}</span></h2>
-            <div className="card list">
-              {group.map((i) => <ItemRow key={i.id} item={i} showWho={showWho} onOpen={() => setEditing(i.id)} />)}
+        {items.length === 0 && (
+          <Empty art={<Basket />} title={L('La lista está vacía', 'The list is empty')}>
+            {L('Agrega lo que falta en casa. Quien comparta la lista lo ve al instante.', "Add what's missing at home. Whoever shares the list sees it right away.")}
+          </Empty>
+        )}
+        {usuals.length > 0 && picked === 0 && <DueCard usuals={usuals} onPick={() => setOpen('add')} />}
+
+        {items.length > 0 && left.length === 0 && held.size === 0 && (
+          <section className="card all-done">
+            <span className="all-done-mark"><Check size={26} strokeWidth={3} /></span>
+            <div className="grow">
+              <h2>{L('No falta nada', 'Nothing left to get')}</h2>
+              <p className="sub">{L(`Las ${items.length} cosas de la lista están en el carrito.`, `All ${items.length} things on the list are in the cart.`)}</p>
             </div>
           </section>
-        );
-      })}
+        )}
 
-      {cart.length > 0 && (
-        <section className="group">
-          <button className="group-title group-toggle" onClick={() => setCartOpen(!cartOpen)} aria-expanded={cartOpen}>
-            <ShoppingCart size={16} /> {L('En el carrito', 'In the cart')} <span>{cart.length}</span>
-            <ChevronDown size={18} className={cartOpen ? 'flip' : ''} />
-          </button>
-          {cartOpen && (
-            <div className="card list">
-              {cart.map((i) => <ItemRow key={i.id} item={i} showWho={showWho} onOpen={() => setEditing(i.id)} />)}
-            </div>
-          )}
-        </section>
-      )}
+        {order.map((id) => {
+          const group = todo.filter((i) => i.category === id);
+          if (!group.length) return null;
+          return (
+            <section key={id} id={'aisle-' + id} className="group aisle">
+              <h2 className="group-title"><AisleIcon id={id} size={1.75} /> {L(categoryDef(id).es, categoryDef(id).en)} <span>{group.length}</span></h2>
+              <div className="card list">
+                {group.map((i) => <ItemRow key={i.id} item={i} verdict={verdict(i)} showWho={showWho} onOpen={() => setEditing(i.id)} />)}
+              </div>
+            </section>
+          );
+        })}
 
-      <div className="action-bar">
-        <button className="btn btn-dark" onClick={() => setScanning(true)}>
-          <ScanBarcode size={20} /> {L('Escanear', 'Scan')}
-        </button>
-        <button className="btn btn-primary grow" disabled={!cart.length} onClick={() => setCheckout(true)}>
-          {!cart.length && <Check size={20} />} {L('Terminar compra', 'Finish trip')}{cart.length ? ` · ${money(inCart)}` : ''}
-        </button>
+        {cart.length > 0 && (
+          <section className="group">
+            <button className="group-title group-toggle" onClick={() => setCartOpen(!cartOpen)} aria-expanded={cartOpen}>
+              <span className="cart-icon"><ShoppingCart size={16} /></span> {L('En el carrito', 'In the cart')} <span>{cart.length}</span>
+              <ChevronDown size={18} className={cartOpen ? 'flip' : ''} />
+            </button>
+            {cartOpen && (
+              <div className="card list">
+                {cart.map((i) => <ItemRow key={i.id} item={i} verdict={verdict(i)} showWho={showWho} onOpen={() => setEditing(i.id)} />)}
+              </div>
+            )}
+          </section>
+        )}
       </div>
 
+      <div className="action-bar">
+        {picked === 0 ? (
+          <button className="add-pill" onClick={() => setOpen('add')}><Plus size={22} /> {L('Agregar a la lista', 'Add to the list')}</button>
+        ) : (
+          <button className="btn btn-outline btn-square" onClick={() => setOpen('add')} aria-label={L('Agregar a la lista', 'Add to the list')}><Plus size={24} /></button>
+        )}
+        <button className="btn btn-dark btn-square" onClick={() => setOpen('scan')} aria-label={L('Escanear un código de barras', 'Scan a barcode')}><ScanBarcode size={24} /></button>
+        {picked > 0 && (
+          <button className="btn btn-primary grow" onClick={() => setOpen('checkout')}>{L('Terminar', 'Finish')} · {money(inCart)}</button>
+        )}
+      </div>
+
+      {open === 'add' && <AddSheet onClose={() => setOpen(null)} />}
+      {open === 'store' && <StoreSheet onClose={() => setOpen(null)} />}
+      {open === 'budget' && <BudgetSheet onClose={() => setOpen(null)} />}
+      {open === 'checkout' && <CheckoutSheet onClose={() => setOpen(null)} onSaved={(trip, budget) => { setOpen(null); setPaid({ trip, budget }); }} />}
+      {open === 'scan' && <Scanner onClose={() => setOpen(null)} />}
       {editingItem && <ItemSheet item={editingItem} onClose={() => setEditing(null)} />}
-      {checkout && <CheckoutSheet onClose={() => setCheckout(false)} />}
-      {scanning && <Scanner onClose={() => setScanning(false)} />}
-    </div>
+      {paid && <Receipt {...paid} onClose={() => setPaid(null)} onSpending={() => { setPaid(null); onSpending(); }} />}
+    </>
   );
 }
 
-function ItemRow({ item, showWho, onOpen }: { item: Item; showWho: boolean; onOpen: () => void }) {
+/** The time, moving on once a minute: enough to notice that nobody is shopping any more. */
+function useMinute(): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+/**
+ * Things checked off a moment ago stay where they were for a blink, so the eye can follow them and
+ * a slip of the thumb can be undone in place. The other phone's checks do the same.
+ */
+function useHeld(items: Item[]): ReadonlySet<string> {
+  const [held, setHeld] = useState<ReadonlySet<string>>(new Set());
+  const was = useRef<Map<string, boolean> | null>(null);
+  // Before the screen is painted, or they would jump to the cart and back.
+  useLayoutEffect(() => {
+    const fresh = items.filter((i) => i.checked && was.current?.get(i.id) === false).map((i) => i.id);
+    was.current = new Map(items.map((i) => [i.id, i.checked]));
+    if (!fresh.length) return;
+    setHeld((h) => new Set([...h, ...fresh]));
+    setTimeout(() => setHeld((h) => new Set([...h].filter((id) => !fresh.includes(id)))), 800);
+  }, [items]);
+  return held;
+}
+
+/** What's in the cart, what the whole list comes to, and how both sit against today's budget. */
+function Money({ items, inCart, toBuy, budget, monthLeft, onBudget }: { items: Item[]; inCart: number; toBuy: number; budget: number; monthLeft: number | null; onBudget: () => void }) {
+  const L = useL();
+  const all = inCart + toBuy;
+  const unpriced = items.filter((i) => !i.checked && i.price == null).length;
+  // At home the question is what the list will cost; in the store, what's in the cart already.
+  const planning = !items.some((i) => i.checked);
+  const scale = Math.max(budget, all) || 1;
+  const over = budget > 0 && inCart > budget;
+  const willBeOver = budget > 0 && !over && all > budget;
+  const note = over
+    ? L(`Te pasaste por ${money(inCart - budget)}`, `Over by ${money(inCart - budget)}`)
+    : willBeOver
+      ? L(`Con toda la lista te pasas por ${money(all - budget, 0)}`, `The whole list goes ${money(all - budget, 0)} over`)
+      : budget > 0 && planning && items.length > 0
+        ? L(`Te sobrarían ${money(budget - all, 0)} de ${money(budget, 0)}`, `${money(budget - all, 0)} to spare out of ${money(budget, 0)}`)
+      : budget > 0
+        ? L(`Te quedan ${money(budget - inCart, 0)} de ${money(budget, 0)}`, `${money(budget - inCart, 0)} left of ${money(budget, 0)}`)
+        : monthLeft !== null
+          ? monthLeft >= 0 ? L(`Este mes te quedan ${money(monthLeft, 0)}`, `${money(monthLeft, 0)} left this month`) : L(`Este mes van ${money(-monthLeft, 0)} de más`, `${money(-monthLeft, 0)} over this month`)
+          : L('Poner presupuesto de hoy', "Set today's budget");
+  return (
+    <button className="sums" onClick={onBudget} aria-haspopup="dialog">
+      {items.length === 0 ? (
+        <b className="sums-ask">{L('¿Qué falta en casa?', 'What are you out of?')}</b>
+      ) : (
+        <span className="sums-row">
+          <span>
+            <span className="sums-label">{planning ? L('Toda la lista', 'The whole list') : L('En el carrito', 'In the cart')}</span>
+            <b className="sums-big">{planning ? `≈ ${money(all, 0)}` : money(inCart)}</b>
+          </span>
+          <span className="right">
+            <span className="sums-label">{planning ? L('Por comprar', 'To buy') : L('Toda la lista', 'The whole list')}</span>
+            <b className="sums-mid">{planning ? count(items.length, L) : `≈ ${money(all, 0)}`}</b>
+          </span>
+        </span>
+      )}
+      {all > 0 && (
+        <span className="sums-bar" role="img" aria-label={L(`${money(inCart)} en el carrito de ${money(scale, 0)}`, `${money(inCart)} in the cart out of ${money(scale, 0)}`)}>
+          <i className={'in' + (over ? ' over' : '')} style={{ width: (inCart / scale) * 100 + '%' }} />
+          <i className="soon" style={{ width: (toBuy / scale) * 100 + '%' }} />
+          {budget > 0 && all > budget && <i className="limit" style={{ left: (budget / scale) * 100 + '%' }} />}
+        </span>
+      )}
+      <span className="sums-note">
+        <span>{(over || willBeOver) && <AlertTriangle size={14} />} {note} {budget === 0 && <Pencil size={12} />}</span>
+        {unpriced > 0 && <span>{L(`${unpriced} sin precio`, `${unpriced} without a price`)}</span>}
+      </span>
+    </button>
+  );
+}
+
+function count(n: number, L: Tr): string {
+  return n === 1 ? L('1 cosa', '1 thing') : L(`${n} cosas`, `${n} things`);
+}
+
+/** What's bought on a rhythm and is due again: all of it in one tap, or pick. */
+function DueCard({ usuals, onPick }: { usuals: Usual[]; onPick: () => void }) {
+  const L = useL();
+  const names = usuals.map((u) => u.name).join(', ');
+  const addAll = () => usuals.forEach((u) => addItem(u.name, { qty: u.qty, category: u.category, ean: u.ean }));
+  return (
+    <section className="card due">
+      <button className="due-text" onClick={onPick}>
+        <Sparkles size={18} />
+        <span><b>{L('Ya toca:', 'Due again:')}</b> {names}</span>
+      </button>
+      <button className="btn btn-primary btn-sm" onClick={addAll}><Plus size={16} /> {usuals.length === 1 ? L('Agregar', 'Add') : L(`Las ${usuals.length}`, `All ${usuals.length}`)}</button>
+    </section>
+  );
+}
+
+function ItemRow({ item, verdict, showWho, onOpen }: { item: Item; verdict: Verdict | null; showWho: boolean; onOpen: () => void }) {
   const L = useL();
   const fetching = useSyncExternalStore(subscribePricing, pricingNow).has(item.id) && !item.checked && item.price == null;
+  const linked = item.productName && normalize(item.productName) !== normalize(item.name) ? item.productName : null;
+  const total = item.price != null && !item.checked ? item.price * item.qty : null;
+  // The store only when the price comes from another one: they know where they're shopping.
+  const { store } = usePrefs();
+  const elsewhere = item.priceStore && item.priceStore !== store && !verdict?.cheaper ? storeDef(item.priceStore).name : null;
   return (
     <div className={'row' + (item.checked ? ' row-done' : '')} onClick={onOpen}>
       <button
@@ -206,164 +277,26 @@ function ItemRow({ item, showWho, onOpen }: { item: Item; showWho: boolean; onOp
         aria-label={item.name}
         onClick={(e) => { e.stopPropagation(); navigator.vibrate?.(12); setChecked(item, !item.checked); }}
       >
-        {item.checked && <Check size={18} strokeWidth={3} />}
+        {item.checked && <Check size={18} strokeWidth={3.5} />}
       </button>
       <div className="row-main">
-        <div className="row-name">{item.name}{item.qty > 1 && <span className="times"> ×{item.qty}</span>}</div>
-        {item.productName && normalize(item.productName) !== normalize(item.name) && <div className="row-meta"><span className="clip">{item.productName}</span></div>}
-        {(item.note || fetching || (!item.checked && item.price != null)) && (
-          <div className="row-meta">
+        <div className="row-name">{item.name}{item.qty > 1 && item.checked && <span className="times"> ×{item.qty}</span>}</div>
+        {linked && <div className="row-meta"><span className="clip">{linked}</span></div>}
+        {(item.note || fetching || total !== null || verdict) && (
+          <div className="row-meta wrap">
             {fetching && <span className="nowrap">{L('Buscando precio…', 'Finding price…')}</span>}
-            {!item.checked && item.price != null && (
-              <span className="nowrap">≈ {money(item.price * item.qty)}{item.priceStore ? ` · ${storeDef(item.priceStore).name}` : ''}</span>
-            )}
-            {item.note && <span className="clip">📝 {item.note}</span>}
+            {total !== null && <span className="nowrap">≈ {money(total)}{elsewhere ? ` · ${elsewhere}` : ''}</span>}
+            {verdict && <PriceNote verdict={verdict} />}
+            {item.note && <span className="note-text"><StickyNote size={13} /> {item.note}</span>}
           </div>
         )}
       </div>
-      {showWho && <Avatar name={item.addedBy} />}
+      {showWho && !item.checked && <Avatar name={item.addedBy} />}
       {item.checked ? (
         <PriceInput value={item.price} onCommit={(v) => void db.patch('items', item.id, { price: v })} ariaLabel={L(`Precio de ${item.name}`, `Price of ${item.name}`)} />
       ) : (
-        <Qty value={item.qty} onChange={(qty) => void db.patch('items', item.id, { qty })} />
+        <Qty quiet value={item.qty} onChange={(qty) => void db.patch('items', item.id, { qty })} />
       )}
     </div>
-  );
-}
-
-function ItemSheet({ item, onClose }: { item: Item; onClose: () => void }) {
-  const L = useL();
-  const [picking, setPicking] = useState(false);
-  const patch = (data: Partial<Item>) => void db.patch('items', item.id, data);
-  return (
-    <Sheet title={L('Editar producto', 'Edit item')} onClose={onClose}>
-      <label className="field">
-        <span>{L('Nombre', 'Name')}</span>
-        <input defaultValue={item.name} onBlur={(e) => e.target.value.trim() && patch({ name: e.target.value.trim() })} />
-      </label>
-      <div className="field-row">
-        <div className="field">
-          <span>{L('Cantidad', 'Quantity')}</span>
-          <Qty value={item.qty} onChange={(qty) => patch({ qty })} />
-        </div>
-        <label className="field grow">
-          <span>{L('Precio por unidad', 'Price each')}</span>
-          <PriceInput value={item.price} onCommit={(price) => patch({ price })} className="price-wide" />
-        </label>
-      </div>
-      <label className="field">
-        <span>{L('Pasillo', 'Aisle')}</span>
-        <select value={item.category} onChange={(e) => patch({ category: e.target.value as CategoryId })}>
-          {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.emoji} {L(c.es, c.en)}</option>)}
-        </select>
-      </label>
-      <label className="field">
-        <span>{L('Nota', 'Note')}</span>
-        <input defaultValue={item.note ?? ''} placeholder={L('Marca, tamaño, “maduros”…', 'Brand, size, “ripe ones”…')} onBlur={(e) => patch({ note: e.target.value.trim() })} />
-      </label>
-
-      {item.productName && (
-        <div className="linked">
-          {item.image && <img src={item.image} alt="" loading="lazy" />}
-          <div>
-            <div className="label">{L('Producto vinculado', 'Linked product')}</div>
-            <div>{item.productName}</div>
-            {item.price != null && item.priceStore && <div className="hint"><StoreDot store={item.priceStore} size={18} /> {money(item.price)}</div>}
-          </div>
-        </div>
-      )}
-
-      <button className="btn btn-outline wide" onClick={() => setPicking(true)}>
-        <Search size={18} /> {L('Buscar precio en tiendas', 'Look up store prices')}
-      </button>
-      <div className="sheet-meta">
-        {L('Agregado por', 'Added by')} {item.addedBy} · {dateShort(item.createdAt)}
-      </div>
-      <button className="btn btn-danger-text wide" onClick={() => { void db.remove('items', item.id); onClose(); toast(L('Eliminado', 'Removed'), { action: { label: L('Deshacer', 'Undo'), run: () => void db.set('items', item) } }); }}>
-        <Trash2 size={18} /> {L('Quitar de la lista', 'Remove from list')}
-      </button>
-
-      {picking && (
-        <Sheet title={L('Elige el producto', 'Pick the product')} onClose={() => setPicking(false)} full>
-          <PriceSearch
-            initialQuery={item.name}
-            pickLabel={L('Usar', 'Use')}
-            onPick={(hit) => { linkProduct(item, hit); setPicking(false); toast(L('Precio vinculado', 'Price linked'), { tone: 'ok' }); }}
-          />
-        </Sheet>
-      )}
-    </Sheet>
-  );
-}
-
-function CheckoutSheet({ onClose }: { onClose: () => void }) {
-  const L = useL();
-  const prefs = usePrefs();
-  const items = useCollection('items');
-  const trips = useCollection('trips');
-  const settings = useCollection('meta').find((m) => m.id === 'settings');
-  const cart = items.filter((i) => i.checked);
-  const [store, setStore] = useState(prefs.store);
-  const [date, setDate] = useState(Date.now());
-  const [receipt, setReceipt] = useState<number | undefined>();
-  const sum = cartTotal(items);
-  const missing = cart.filter((i) => !i.price).length;
-  const total = receipt ?? sum;
-  const month = settings?.monthlyBudget ? budgetStatus(trips, settings.monthlyBudget, Date.now()) : null;
-
-  const save = () => {
-    const trip = finishTrip({ store, date, receiptTotal: receipt });
-    if (!trip) return;
-    setPrefs({ tripBudget: 0 });
-    onClose();
-    toast(L(`Compra guardada: ${money(trip.total)}`, `Trip saved: ${money(trip.total)}`), { tone: 'ok', ms: 4000 });
-  };
-
-  return (
-    <Sheet
-      title={L('Terminar compra', 'Finish trip')}
-      onClose={onClose}
-      footer={
-        <button className="btn btn-primary wide" onClick={save} disabled={!cart.length}>
-          <Check size={20} /> {L('Guardar compra', 'Save trip')} · {money(total)}
-        </button>
-      }
-    >
-      <div className="section-label">{L('¿Dónde compraste?', 'Where did you shop?')}</div>
-      <StoreChips value={store} onChange={setStore} otherLabel={L('Otro', 'Other')} />
-      <label className="field">
-        <span>{L('Fecha', 'Date')}</span>
-        <input type="date" value={toDateInput(date)} max={toDateInput(Date.now())} onChange={(e) => e.target.value && setDate(fromDateInput(e.target.value, Date.now()))} />
-      </label>
-
-      <div className="section-label">{L(`${cart.length} productos`, `${cart.length} items`)}</div>
-      <div className="card list flat">
-        {cart.map((i) => (
-          <div className="row" key={i.id}>
-            <div className="row-main">
-              <div className="row-name">{i.name}{i.qty > 1 && <span className="times"> ×{i.qty}</span>}</div>
-              {i.qty > 1 && i.price ? <div className="row-meta"><span>{money(i.price * i.qty)}</span></div> : null}
-            </div>
-            <PriceInput value={i.price} onCommit={(v) => void db.patch('items', i.id, { price: v })} ariaLabel={L(`Precio de ${i.name}`, `Price of ${i.name}`)} />
-          </div>
-        ))}
-      </div>
-      {missing > 0 && <div className="notice warn">⚠ {L(`${missing} sin precio. Se guardarán en L 0.00; puedes poner el total del recibo abajo.`, `${missing} without a price. They'll be saved as L 0.00; you can enter the receipt total below.`)}</div>}
-
-      <div className="totals">
-        <div><span>{L('Suma de productos', 'Sum of items')}</span><b>{money(sum)}</b></div>
-        <label>
-          <span>{L('Total del recibo (opcional)', 'Receipt total (optional)')}</span>
-          <PriceInput value={receipt} onCommit={setReceipt} placeholder={sum.toFixed(2)} ariaLabel={L('Total del recibo', 'Receipt total')} />
-        </label>
-        {month && (
-          <div className="hint">
-            {month.left - total >= 0
-              ? L(`Después de esta compra te quedan ${money(month.left - total, 0)} del presupuesto del mes.`, `After this trip you'll have ${money(month.left - total, 0)} left in this month's budget.`)
-              : L(`⚠ Con esta compra pasas el presupuesto del mes por ${money(total - month.left, 0)}.`, `⚠ This trip puts you ${money(total - month.left, 0)} over this month's budget.`)}
-          </div>
-        )}
-      </div>
-    </Sheet>
   );
 }

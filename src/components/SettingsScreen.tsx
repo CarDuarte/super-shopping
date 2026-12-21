@@ -9,7 +9,7 @@ import { clearDemoData, hasDemoData, loadDemoData } from '../lib/demo';
 import { APK_URL, WEB_APP_URL, isFirebaseConfigured } from '../lib/firebase-config';
 import { useL } from '../lib/i18n';
 import { setPrefs, usePrefs } from '../lib/prefs';
-import { PriceInput, toast } from './ui';
+import { Header, PriceInput, toast } from './ui';
 
 export function inviteLink(code: string): string {
   const base = Capacitor.isNativePlatform() ? WEB_APP_URL : location.origin + location.pathname;
@@ -96,6 +96,8 @@ export function SettingsScreen() {
   };
 
   return (
+    <>
+    <Header title={L('Ajustes', 'Settings')} />
     <div className="screen">
       <section className="card">
         <h2>{L('Tú', 'You')}</h2>
@@ -124,6 +126,10 @@ export function SettingsScreen() {
           <span>{L('Presupuesto mensual del súper', 'Monthly grocery budget')}</span>
           <PriceInput value={settings?.monthlyBudget} placeholder="—" className="price-wide" onCommit={(v) => void db.set('meta', { ...settings, id: 'settings', monthlyBudget: v ?? 0 })} ariaLabel={L('Presupuesto mensual', 'Monthly budget')} />
         </label>
+        <button className="switch-row" role="switch" aria-checked={prefs.awake} onClick={() => setPrefs({ awake: !prefs.awake })}>
+          <span className="grow">{L('Pantalla encendida mientras compras', 'Keep the screen on while shopping')}<span className="hint">{L('Desde que hay algo en el carrito hasta terminar la compra', "From the first thing in the cart until the trip is finished")}</span></span>
+          <span className="switch" aria-hidden="true" />
+        </button>
       </section>
 
       <section className="card">
@@ -186,5 +192,6 @@ export function SettingsScreen() {
         <p className="footnote">Súper Lista v{__APP_VERSION__}</p>
       </section>
     </div>
+    </>
   );
 }

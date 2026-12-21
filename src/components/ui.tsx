@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Minus, Plus, X } from 'lucide-react';
+import { Cloud, CloudOff, Minus, Plus, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { STORES, storeDef } from '../lib/catalog';
-import { parseMoney } from '../lib/format';
+import { useSyncState } from '../lib/db';
+import { money, parseMoney, pct } from '../lib/format';
+import { useL } from '../lib/i18n';
+import type { Verdict } from '../lib/memory';
+import { usePrefs } from '../lib/prefs';
 import type { StoreId } from '../lib/types';
 
 // ---------- Android back button: closes the topmost sheet first ----------
@@ -16,7 +20,7 @@ export function handleBack(): boolean {
   return true;
 }
 
-function useBack(onBack: () => void) {
+export function useBack(onBack: () => void) {
   const ref = useRef(onBack);
   ref.current = onBack;
   useEffect(() => {
@@ -26,10 +30,48 @@ function useBack(onBack: () => void) {
   }, []);
 }
 
+// ---------- top of the screen ----------
+
+function SyncPill() {
+  const L = useL();
+  const { household } = usePrefs();
+  const { state } = useSyncState();
+  if (!household) return null;
+  return (
+    <span className={'sync ' + state}>
+      {state === 'synced' ? <Cloud size={16} /> : <CloudOff size={16} />}
+      {state === 'synced' ? L('Compartida', 'Shared') : state === 'connecting' ? L('Conectando', 'Connecting') : L('Sin conexión', 'Offline')}
+    </span>
+  );
+}
+
+/** The top of every screen: a market stall's awning, with the screen's own business above it. */
+export function Header({ title, left, children }: { title?: string; left?: ReactNode; children?: ReactNode }) {
+  return (
+    <header className="top">
+      <div className="top-row">
+        {title ? <h1>{title}</h1> : left}
+        <SyncPill />
+      </div>
+      {children}
+      <div className="awning" aria-hidden="true"><i /></div>
+    </header>
+  );
+}
+
 // ---------- bottom sheet ----------
 
 export function Sheet(props: { title?: ReactNode; onClose: () => void; children: ReactNode; full?: boolean; footer?: ReactNode }) {
+  const L = useL();
+  const box = useRef<HTMLDivElement>(null);
   useBack(props.onClose);
+  // Whoever moves with a keyboard or a screen reader starts inside the sheet, and goes back to where they were.
+  useEffect(() => {
+    const from = document.activeElement as HTMLElement | null;
+    if (!box.current?.contains(from)) box.current?.focus({ preventScroll: true });
+    // Not to a text field, though: that would bring the keyboard back up.
+    return () => { if (from && !/^(INPUT|TEXTAREA|SELECT)$/.test(from.tagName)) from.focus({ preventScroll: true }); };
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') props.onClose(); };
     window.addEventListener('keydown', onKey);
@@ -37,10 +79,10 @@ export function Sheet(props: { title?: ReactNode; onClose: () => void; children:
   });
   return (
     <div className="sheet-backdrop" onClick={props.onClose}>
-      <div className={'sheet' + (props.full ? ' sheet-full' : '')} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+      <div ref={box} tabIndex={-1} className={'sheet' + (props.full ? ' sheet-full' : '')} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
           <div className="sheet-title">{props.title}</div>
-          <button className="icon-btn" onClick={props.onClose} aria-label="Cerrar"><X size={22} /></button>
+          <button className="icon-btn" onClick={props.onClose} aria-label={L('Cerrar', 'Close')}><X size={22} /></button>
         </div>
         <div className="sheet-body">{props.children}</div>
         {props.footer && <div className="sheet-foot">{props.footer}</div>}
@@ -103,20 +145,40 @@ export function StoreChips(props: { value: StoreId; onChange: (s: StoreId) => vo
   );
 }
 
-export function Qty({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+/** How many. A quiet one, for lists, is only a plus until there's more than one. */
+export function Qty({ value, onChange, quiet = false }: { value: number; onChange: (n: number) => void; quiet?: boolean }) {
+  const L = useL();
+  const single = quiet && value <= 1;
   return (
-    <span className="qty" onClick={(e) => e.stopPropagation()}>
-      <button onClick={() => onChange(Math.max(1, value - 1))} disabled={value <= 1} aria-label="Menos"><Minus size={16} /></button>
-      <b>{value}</b>
-      <button onClick={() => onChange(Math.min(99, value + 1))} aria-label="Más"><Plus size={16} /></button>
+    <span className={'qty' + (quiet ? ' qty-quiet' : '')} onClick={(e) => e.stopPropagation()}>
+      {!single && <button onClick={() => onChange(Math.max(1, value - 1))} disabled={value <= 1} aria-label={L('Menos', 'Fewer')}><Minus size={16} /></button>}
+      {!single && <b>{value}</b>}
+      <button onClick={() => onChange(Math.min(99, value + 1))} aria-label={L('Más', 'More')}><Plus size={16} /></button>
     </span>
   );
 }
 
-/** A lempira amount field that only commits when you leave it, so typing "42." isn't fought. */
-export function PriceInput(props: { value?: number; onCommit: (v: number | undefined) => void; placeholder?: string; className?: string; ariaLabel?: string }) {
+/** What's out of the ordinary about a price, in words. */
+export function PriceNote({ verdict }: { verdict: Verdict }) {
+  const L = useL();
+  const { change, cheaper } = verdict;
+  return (
+    <>
+      {change !== null && change > 0 && <span className="note up"><TrendingUp size={13} /> {L(`${pct(change)} más que siempre`, `${pct(change)} more than usual`)}</span>}
+      {change !== null && change < 0 && <span className="note down"><TrendingDown size={13} /> {L(`${pct(-change)} menos que siempre`, `${pct(-change)} less than usual`)}</span>}
+      {cheaper && (change === null || change > 0) && <span className="note"><StoreDot store={cheaper.store} size={15} /> {L(`a ${money(cheaper.price)} en ${storeDef(cheaper.store).name}`, `${money(cheaper.price)} at ${storeDef(cheaper.store).name}`)}</span>}
+    </>
+  );
+}
+
+/**
+ * A lempira amount field. It commits when you leave it; a live one also does while you type, for
+ * amounts a button right below makes use of: on an iPhone, tapping a button doesn't leave the field.
+ */
+export function PriceInput(props: { value?: number; onCommit: (v: number | undefined) => void; placeholder?: string; className?: string; ariaLabel?: string; live?: boolean }) {
   const [text, setText] = useState(props.value != null ? String(props.value) : '');
   const focused = useRef(false);
+  const commit = (typed: string) => props.onCommit(typed.trim() ? parseMoney(typed) : undefined);
   useEffect(() => {
     if (!focused.current) setText(props.value != null ? String(props.value) : '');
   }, [props.value]);
@@ -129,18 +191,18 @@ export function PriceInput(props: { value?: number; onCommit: (v: number | undef
         placeholder={props.placeholder ?? '0.00'}
         aria-label={props.ariaLabel ?? 'Precio'}
         onFocus={(e) => { focused.current = true; e.target.select(); }}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={() => { focused.current = false; props.onCommit(text.trim() ? parseMoney(text) : undefined); }}
+        onChange={(e) => { setText(e.target.value); if (props.live) commit(e.target.value); }}
+        onBlur={() => { focused.current = false; commit(text); }}
         onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
       />
     </span>
   );
 }
 
-export function Empty({ emoji, title, children }: { emoji: string; title: string; children?: ReactNode }) {
+export function Empty({ art, title, children }: { art: ReactNode; title: string; children?: ReactNode }) {
   return (
     <div className="empty">
-      <div className="empty-emoji">{emoji}</div>
+      <div className="empty-art">{art}</div>
       <h3>{title}</h3>
       {children && <p>{children}</p>}
     </div>

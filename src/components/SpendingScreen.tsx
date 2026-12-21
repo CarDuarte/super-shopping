@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronRight, Repeat, Trash2, TrendingDown, TrendingUp, XCircle } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CalendarHeart, CheckCircle2, ChevronRight, Repeat, Trash2, TrendingDown, TrendingUp, XCircle } from 'lucide-react';
 import { repeatTrip } from '../lib/actions';
 import { categoryDef, storeDef } from '../lib/catalog';
 import { db, useCollection } from '../lib/db';
@@ -7,12 +7,15 @@ import { loadDemoData } from '../lib/demo';
 import { dateLong, dateShort, money, moneyShort, monthLabel, pct, weekdayName } from '../lib/format';
 import { useL } from '../lib/i18n';
 import {
-  budgetStatus, busiestWeekday, byCategory, byMonth, byPerson, byStore, inRange, periodRange, personalInflation,
-  priceChanges, summarize, topProducts, type Period, type PriceChange,
+  budgetStatus, busiestWeekday, byCategory, byMonth, byPerson, byStore, inRange, monthPace, periodRange, personalInflation,
+  priceChanges, startOfMonth, summarize, topProducts, tripRhythm, type Period, type PriceChange,
 } from '../lib/insights';
+import { memoryOf, storeLevels } from '../lib/memory';
 import { usePrefs } from '../lib/prefs';
 import type { CategoryId, Trip } from '../lib/types';
-import { Empty, PriceInput, Sheet, StoreDot, toast } from './ui';
+import { AisleIcon, Basket } from './art';
+import { PaceChart } from './charts';
+import { Empty, Header, PriceInput, Sheet, StoreDot, toast } from './ui';
 
 export function SpendingScreen() {
   const L = useL();
@@ -36,13 +39,18 @@ export function SpendingScreen() {
   const inflation = useMemo(() => personalInflation(changes), [changes]);
   const people = useMemo(() => byPerson(cur), [cur]);
   const weekday = useMemo(() => busiestWeekday(trips), [trips]);
+  const pace = useMemo(() => monthPace(trips, now), [trips, now]);
+  const levels = useMemo(() => storeLevels(memoryOf(trips), now), [trips, now]);
+  const rhythm = useMemo(() => tripRhythm(trips), [trips]);
   const history = useMemo(() => [...trips].sort((a, b) => b.date - a.date), [trips]);
   const budget = settings?.monthlyBudget ? budgetStatus(trips, settings.monthlyBudget, now) : null;
 
   if (!trips.length) {
     return (
+      <>
+      <Header title={L('Gastos', 'Spending')} />
       <div className="screen">
-        <Empty emoji="📊" title={L('Aún no hay compras guardadas', 'No trips saved yet')}>
+        <Empty art={<Basket />} title={L('Aún no hay compras guardadas', 'No trips saved yet')}>
           {L('Cuando termines una compra desde la lista, aquí verás en qué se va el dinero, por tienda, por pasillo y por producto.',
             "Once you finish a trip from the list, this is where you'll see where the money goes: by store, by aisle and by product.")}
         </Empty>
@@ -50,6 +58,7 @@ export function SpendingScreen() {
           {L('Ver un ejemplo con datos de muestra', 'See an example with sample data')}
         </button>
       </div>
+      </>
     );
   }
 
@@ -63,8 +72,13 @@ export function SpendingScreen() {
   const storeMax = Math.max(1, ...stores.map((s) => s.total));
   const trip = trips.find((t) => t.id === openTrip);
 
+  const nextTrip = rhythm !== null && history.length ? history[0].date + rhythm * 86400000 : null;
+  const cheapest = levels.length > 1 && levels[0].level <= -0.01 ? levels[0] : null;
+
   return (
-    <div className="screen viz-root">
+    <>
+    <Header title={L('Gastos', 'Spending')} />
+    <div className="screen">
       {trips.some((t) => t.demo) && (
         <div className="notice">{L('Estás viendo datos de muestra. Puedes quitarlos en Ajustes.', "You're looking at sample data. You can remove it in Settings.")}</div>
       )}
@@ -84,35 +98,28 @@ export function SpendingScreen() {
           </div>
         )}
         <div className="tiles">
-          <div><b>{sum.trips}</b><span>{L('compras', 'trips')}</span></div>
+          <div><b>{sum.trips}</b><span>{sum.trips === 1 ? L('compra', 'trip') : L('compras', 'trips')}</span></div>
           <div><b>{money(sum.avgTrip, 0)}</b><span>{L('por compra', 'per trip')}</span></div>
           <div><b>{sum.items}</b><span>{L('productos', 'items')}</span></div>
         </div>
       </section>
 
       <section className="card">
-        <h2>{L('Presupuesto del mes', 'Monthly budget')}</h2>
+        <h2>{L('Así va el mes', 'How the month is going')}</h2>
+        <PaceChart pace={pace} budget={budget?.budget ?? 0} start={startOfMonth(now)} />
         {budget ? (
-          <>
-            <div className="meter big" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((budget.spent / budget.budget) * 100)}>
-              <div className={'meter-fill ' + (budget.level === 'critical' ? 'crit' : budget.level === 'warning' ? 'warn' : '')} style={{ width: Math.min(100, (budget.spent / budget.budget) * 100) + '%' }} />
-              <i className="meter-mark" style={{ left: budget.monthProgress * 100 + '%' }} title={L('Hoy', 'Today')} />
-            </div>
-            <div className="budget-line">
-              <span>{money(budget.spent, 0)} {L('de', 'of')} {money(budget.budget, 0)}</span>
-              <span>{budget.left >= 0 ? L(`quedan ${money(budget.left, 0)}`, `${money(budget.left, 0)} left`) : L(`excedido ${money(-budget.left, 0)}`, `over by ${money(-budget.left, 0)}`)}</span>
-            </div>
-            <div className={'status ' + budget.level}>
-              {budget.level === 'good' ? <CheckCircle2 size={18} /> : budget.level === 'warning' ? <AlertTriangle size={18} /> : <XCircle size={18} />}
-              {budget.level === 'good' && L(`Vas bien. A este ritmo cerrarías el mes en ${money(budget.projected, 0)}.`, `On track. At this pace the month ends at ${money(budget.projected, 0)}.`)}
-              {budget.level === 'warning' && L(`Cuidado: a este ritmo cerrarías el mes en ${money(budget.projected, 0)}.`, `Careful: at this pace the month ends at ${money(budget.projected, 0)}.`)}
-              {budget.level === 'critical' && L('Ya se pasó el presupuesto de este mes.', "This month's budget is already spent.")}
-            </div>
-          </>
+          <div className={'status ' + budget.level}>
+            {budget.level === 'good' ? <CheckCircle2 size={18} /> : budget.level === 'warning' ? <AlertTriangle size={18} /> : <XCircle size={18} />}
+            <span>
+              {budget.level === 'good' && L(`Te quedan ${money(budget.left, 0)}. A este ritmo cerrarías el mes en ${money(budget.projected, 0)}.`, `${money(budget.left, 0)} left. At this pace the month ends at ${money(budget.projected, 0)}.`)}
+              {budget.level === 'warning' && L(`Te quedan ${money(budget.left, 0)}, pero a este ritmo cerrarías el mes en ${money(budget.projected, 0)}.`, `${money(budget.left, 0)} left, but at this pace the month ends at ${money(budget.projected, 0)}.`)}
+              {budget.level === 'critical' && L(`Te pasaste del presupuesto por ${money(-budget.left, 0)}.`, `Over the budget by ${money(-budget.left, 0)}.`)}
+            </span>
+          </div>
         ) : (
           <label className="inline-field">
             {L('Pon un presupuesto mensual para ver cómo vas:', 'Set a monthly budget to see how you are doing:')}
-            <PriceInput value={undefined} placeholder="12000" onCommit={(v) => v && void db.set('meta', { id: 'settings', ...settings, monthlyBudget: v })} ariaLabel={L('Presupuesto mensual', 'Monthly budget')} />
+            <PriceInput value={undefined} placeholder="12000" onCommit={(v) => v && void db.set('meta', { ...settings, id: 'settings', monthlyBudget: v })} ariaLabel={L('Presupuesto mensual', 'Monthly budget')} />
           </label>
         )}
       </section>
@@ -125,11 +132,12 @@ export function SpendingScreen() {
       {cats.length > 0 && (
         <section className="card">
           <h2>{L('¿En qué se va el dinero?', 'Where does the money go?')}</h2>
-          <p className="sub">{L(`${categoryDef(cats[0].id).emoji} ${categoryDef(cats[0].id).es} es lo que más pesa: ${pct(cats[0].share)} del gasto.`, `${categoryDef(cats[0].id).emoji} ${categoryDef(cats[0].id).en} weighs the most: ${pct(cats[0].share)} of spending.`)}</p>
+          <p className="sub">{L(`${categoryDef(cats[0].id).es}: ${pct(cats[0].share)} del gasto. Toca un pasillo para ver qué compraste.`, `${categoryDef(cats[0].id).en}: ${pct(cats[0].share)} of spending. Tap an aisle to see what you bought.`)}</p>
           <div className="hbars">
             {cats.map((c) => (
-              <button className="hbar" key={c.id} onClick={() => setOpenCat(c.id)}>
-                <div className="hbar-label">{categoryDef(c.id).emoji} {L(categoryDef(c.id).es, categoryDef(c.id).en)}</div>
+              <button className="hbar hbar-icon" key={c.id} onClick={() => setOpenCat(c.id)}>
+                <AisleIcon id={c.id} size={2.4} />
+                <div className="hbar-label">{L(categoryDef(c.id).es, categoryDef(c.id).en)}</div>
                 <div className="hbar-track"><div className="hbar-fill" style={{ width: (c.total / catMax) * 100 + '%' }} /></div>
                 <div className="hbar-value">{money(c.total, 0)} <i>{pct(c.share)}</i></div>
               </button>
@@ -141,6 +149,7 @@ export function SpendingScreen() {
       {stores.length > 0 && (
         <section className="card">
           <h2>{L('Por tienda', 'By store')}</h2>
+          {cheapest && <p className="sub">{L(`Por las mismas cosas, ${storeDef(cheapest.store).name} te sale ${pct(-cheapest.level)} más barata que el promedio.`, `For the same things, ${storeDef(cheapest.store).name} is ${pct(-cheapest.level)} cheaper than average.`)}</p>}
           <div className="hbars">
             {stores.map((s) => (
               <div className="hbar" key={s.store}>
@@ -186,11 +195,14 @@ export function SpendingScreen() {
 
       {(people.length > 1 || weekday !== null) && (
         <section className="card">
-          <h2>{L('Datos curiosos', 'Fun facts')}</h2>
-          {weekday !== null && <p className="sub">📅 {L(`Su día favorito para ir al súper es el ${weekdayName(weekday)}.`, `Your favourite day for groceries is ${weekdayName(weekday)}.`)}</p>}
+          <h2>{L('Tus costumbres', 'Your habits')}</h2>
+          <div className="habits">
+            {rhythm !== null && <div><CalendarClock size={20} /><span>{L(`Vas al súper cada ${Math.round(rhythm)} días`, `You shop every ${Math.round(rhythm)} days`)}{nextTrip !== null && nextTrip > now ? L(`. La próxima sería el ${weekdayName(new Date(nextTrip).getDay())} ${new Date(nextTrip).getDate()}.`, `. Next would be ${weekdayName(new Date(nextTrip).getDay())} the ${new Date(nextTrip).getDate()}.`) : L('. Ya toca.', '. Due now.')}</span></div>}
+            {weekday !== null && <div><CalendarHeart size={20} /><span>{L(`Tu día favorito es el ${weekdayName(weekday)}`, `Your favourite day is ${weekdayName(weekday)}`)}</span></div>}
+          </div>
           {people.length > 1 && (
             <>
-              <p className="sub">✍️ {L('Quién agrega más cosas a la lista:', 'Who adds the most to the list:')}</p>
+              <p className="sub">{L('Quién agrega más cosas a la lista:', 'Who adds the most to the list:')}</p>
               <div className="hbars">
                 {people.map((p) => (
                   <div className="hbar" key={p.name}>
@@ -226,6 +238,7 @@ export function SpendingScreen() {
       {trip && <TripSheet trip={trip} onClose={() => setOpenTrip(null)} />}
       {openCat && <CategorySheet id={openCat} trips={cur} onClose={() => setOpenCat(null)} />}
     </div>
+    </>
   );
 }
 
@@ -276,6 +289,7 @@ function MonthBars({ data }: { data: { key: string; start: number; total: number
 }
 
 function ChangeRow({ c }: { c: PriceChange }) {
+  const L = useL();
   const up = c.pct > 0.005;
   const down = c.pct < -0.005;
   const W = 64, H = 22;
@@ -286,7 +300,7 @@ function ChangeRow({ c }: { c: PriceChange }) {
     <div className="change">
       <div className="grow">
         <div className="row-name small">{c.name}</div>
-        <div className="hint">{money(c.first)} → {money(c.last)} · {dateShort(c.firstAt)} – {dateShort(c.lastAt)}</div>
+        <div className="hint nowrap">{c.first.toFixed(2)} → {c.last.toFixed(2)} · {L('desde', 'since')} {monthLabel(c.firstAt).toLowerCase()}</div>
       </div>
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true"><polyline className="spark" points={pts} /></svg>
       <span className={'delta-pill' + (up ? ' up' : down ? ' down' : '')}>
@@ -303,7 +317,7 @@ function CategorySheet({ id, trips, onClose }: { id: CategoryId; trips: Trip[]; 
   const top = topProducts(only, 20);
   const total = top.reduce((s, p) => s + p.total, 0);
   return (
-    <Sheet title={`${cat.emoji} ${L(cat.es, cat.en)}`} onClose={onClose}>
+    <Sheet title={<><AisleIcon id={id} size={2} /> {L(cat.es, cat.en)}</>} onClose={onClose}>
       <p className="lead">{money(total)} {L(`en ${only.length} compras`, `across ${only.length} trips`)}</p>
       <table className="table">
         <thead><tr><th>{L('Producto', 'Product')}</th><th className="num">{L('Veces', 'Times')}</th><th className="num">Total</th></tr></thead>
@@ -322,7 +336,7 @@ function TripSheet({ trip, onClose }: { trip: Trip; onClose: () => void }) {
       <table className="table">
         <tbody>
           {trip.items.map((i, idx) => (
-            <tr key={idx}><td>{categoryDef(i.category).emoji} {i.name}{i.qty > 1 ? ` ×${i.qty}` : ''}</td><td className="num">{(i.price * i.qty).toFixed(2)}</td></tr>
+            <tr key={idx}><td className="with-icon"><AisleIcon id={i.category} size={1.4} bare /> {i.name}{i.qty > 1 ? ` ×${i.qty}` : ''}</td><td className="num">{(i.price * i.qty).toFixed(2)}</td></tr>
           ))}
         </tbody>
         <tfoot>

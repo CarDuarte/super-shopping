@@ -213,6 +213,8 @@ export interface Usual {
   category: CategoryId;
   ean?: string;
   lastPrice: number;
+  /** How many they take home, as a rule. */
+  qty: number;
   times: number;
   everyDays: number;
   daysSince: number;
@@ -224,11 +226,12 @@ export interface Usual {
  */
 export function usualsDue(trips: Trip[], items: Item[], now: number): Usual[] {
   const onList = new Set(items.map((i) => normalize(i.name)));
-  const map = new Map<string, { item: TripItem; dates: number[] }>();
+  const map = new Map<string, { item: TripItem; dates: number[]; qtys: number[] }>();
   for (const t of [...trips].sort((a, b) => a.date - b.date)) {
     for (const i of t.items) {
       const key = normalize(i.name);
-      const e = map.get(key) ?? { item: i, dates: [] };
+      const e = map.get(key) ?? { item: i, dates: [], qtys: [] };
+      e.qtys.push(i.qty);
       if (!e.dates.length || t.date - e.dates[e.dates.length - 1] > DAY / 2) e.dates.push(t.date);
       e.item = i;
       map.set(key, e);
@@ -241,7 +244,7 @@ export function usualsDue(trips: Trip[], items: Item[], now: number): Usual[] {
     const everyDays = span / (e.dates.length - 1) / DAY;
     const daysSince = (now - e.dates[e.dates.length - 1]) / DAY;
     if (everyDays < 1 || daysSince < everyDays * 0.8 || daysSince > everyDays * 4 + 30) continue;
-    out.push({ name: e.item.name, category: e.item.category, ean: e.item.ean, lastPrice: e.item.price, times: e.dates.length, everyDays, daysSince });
+    out.push({ name: e.item.name, category: e.item.category, ean: e.item.ean, lastPrice: e.item.price, qty: e.qtys.slice(-3).sort((a, b) => a - b)[Math.floor(Math.min(3, e.qtys.length) / 2)], times: e.dates.length, everyDays, daysSince });
   }
   return out.sort((a, b) => b.daysSince / b.everyDays - a.daysSince / a.everyDays).slice(0, 8);
 }
@@ -255,6 +258,8 @@ export function knownNames(trips: Trip[]): { name: string; category: CategoryId;
       const e = map.get(key) ?? { name: i.name, category: i.category, price: i.price, times: 0 };
       e.times++;
       e.price = i.price;
+      // The latest aisle wins: moving something once is enough to teach where it goes.
+      e.category = i.category;
       map.set(key, e);
     }
   }
@@ -291,6 +296,48 @@ export function budgetStatus(trips: Trip[], budget: number, now: number): Budget
   const projected = spent / monthProgress;
   const level = spent > budget ? 'critical' : projected > budget * 1.05 ? 'warning' : 'good';
   return { budget, spent, left: budget - spent, projected, monthProgress, level };
+}
+
+export interface Pace {
+  /** Spent by the end of each day of this month, up to today. */
+  now: number[];
+  /** The same for the whole of last month. */
+  before: number[];
+  daysInMonth: number;
+}
+
+/** How this month's spending is climbing next to last month's, day by day. */
+export function monthPace(trips: Trip[], now: number): Pace {
+  const climb = (from: number, days: number) => {
+    const out = new Array<number>(days).fill(0);
+    for (const t of trips) {
+      const d = new Date(t.date);
+      if (startOfMonth(t.date) === from && d.getDate() <= days) out[d.getDate() - 1] += t.total;
+    }
+    for (let i = 1; i < days; i++) out[i] += out[i - 1];
+    return out;
+  };
+  const length = (from: number) => new Date(new Date(from).getFullYear(), new Date(from).getMonth() + 1, 0).getDate();
+  const from = startOfMonth(now);
+  const last = startOfMonth(now, -1);
+  return { now: climb(from, new Date(now).getDate()), before: climb(last, length(last)), daysInMonth: length(from) };
+}
+
+/** Days between one trip and the next, on average, from the latest ones. null until there's a rhythm. */
+export function tripRhythm(trips: Trip[]): number | null {
+  const days = [...new Set(trips.map((t) => new Date(t.date).setHours(12, 0, 0, 0)))].sort((a, b) => b - a).slice(0, 9);
+  if (days.length < 3) return null;
+  return (days[0] - days[days.length - 1]) / (days.length - 1) / DAY;
+}
+
+/** What today's trip can cost for the month's budget to last: what's left, shared between the trips to come. */
+export function suggestTripBudget(trips: Trip[], monthlyBudget: number, now: number): { amount: number; tripsLeft: number } | null {
+  const rhythm = tripRhythm(trips);
+  const left = budgetStatus(trips, monthlyBudget, now).left;
+  if (rhythm === null || left <= 0) return null;
+  const daysLeft = (startOfMonth(now, 1) - now) / DAY;
+  const tripsLeft = Math.max(1, Math.floor(daysLeft / Math.max(rhythm, 1)) + 1);
+  return { amount: Math.floor(left / tripsLeft / 50) * 50, tripsLeft };
 }
 
 export function busiestWeekday(trips: Trip[]): number | null {

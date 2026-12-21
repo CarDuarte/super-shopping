@@ -1,8 +1,10 @@
 import { LIVE_STORES, categorize, categorizePath, storeDef } from './catalog';
 import { db, getAll, newId } from './db';
-import { cleanEan, matchScore, normalize, sameEan } from './match';
+import { cleanEan, matchScore, normalize, parseEntry, sameEan, splitEntries } from './match';
+import { memoryOf } from './memory';
 import { getPrefs } from './prefs';
 import { livePricesAvailable, lookupEan, lookupEanAll, priceLine, searchStore } from './prices';
+import { routeOf } from './route';
 import type { CategoryId, Item, PriceHit, Product, StoreId, Trip, TripItem } from './types';
 
 /** What the screens do to the data: add, check off, link a product, scan, finish a trip. */
@@ -34,9 +36,49 @@ export function addItem(name: string, extra: Partial<Item> = {}): Item {
       if (last && item.price === undefined) { item.price = last.price; item.priceStore = last.store; }
     }
   }
+  // Bought before: it goes to the aisle it was in, at what it last cost here (or elsewhere).
+  const before = memoryOf(getAll('trips')).find(item);
+  if (before) {
+    if (!extra.category) item.category = before.category;
+    const paid = before.paid.find((p) => p.store === getPrefs().store) ?? before.paid[0];
+    // An old price is better than none, but not better than asking the stores.
+    const worth = paid && (Date.now() - paid.at < 120 * 86400000 || !livePricesAvailable());
+    if (worth && item.price === undefined && !item.checked) { item.price = paid.price; item.priceStore = paid.store; }
+  }
   void db.set('items', item);
   if (item.price === undefined && !item.checked) void autoPrice(item);
   return item;
+}
+
+/** What adding did, so it can be said and undone. */
+export interface Added {
+  added: Item[];
+  /** Was on the list already and got more of it. */
+  more: { item: Item; was: number }[];
+}
+
+/**
+ * Add what was typed, one thing or several. One that's on the list already gets more of it, unless
+ * a whole list was pasted: then it was only mentioned twice.
+ */
+export function addText(text: string): Added {
+  const entries = splitEntries(text).map(parseEntry).filter((e) => e.name);
+  const added: Item[] = [];
+  const more: Added['more'] = [];
+  for (const { name, qty } of entries) {
+    const dup = [...getAll('items').filter((i) => !i.checked), ...added].find((i) => normalize(i.name) === normalize(name));
+    if (!dup) added.push(addItem(name, { qty }));
+    else if (entries.length === 1) {
+      more.push({ item: { ...dup, qty: dup.qty + qty }, was: dup.qty });
+      void db.patch('items', dup.id, { qty: dup.qty + qty });
+    }
+  }
+  return { added, more };
+}
+
+export function undoAdd({ added, more }: Added) {
+  for (const i of added) void db.remove('items', i.id);
+  for (const { item, was } of more) void db.patch('items', item.id, { qty: was });
 }
 
 // ---------- automatic prices ----------
@@ -317,7 +359,7 @@ export function finishTrip(opts: { store: StoreId; date: number; receiptTotal?: 
     addedBy: i.addedBy,
   }));
   const sum = Math.round(items.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100;
-  const trip: Trip = { id: newId(), date: opts.date, store: opts.store, items, total: opts.receiptTotal ?? sum, by: me() };
+  const trip: Trip = { id: newId(), date: opts.date, store: opts.store, items, total: opts.receiptTotal ?? sum, by: me(), route: routeOf(cart) };
   void db.set('trips', trip);
   for (const i of cart) {
     // What was paid becomes the remembered price for this store.

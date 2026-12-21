@@ -17,6 +17,12 @@ const BASKET: [string, CategoryId, number, number][] = [
   ['Shampoo', 'personal', 124, 0.2], ['Pasta dental', 'personal', 56, 0.25], ['Helado 1 L', 'frozen', 118, 0.2],
 ];
 
+/** How the sample household walks each store. */
+const ROUTES: Partial<Record<StoreId, CategoryId[]>> = {
+  colonia: ['bakery', 'produce', 'meat', 'dairy', 'frozen', 'pantry', 'snacks', 'drinks', 'cleaning', 'personal'],
+  walmart: ['personal', 'cleaning', 'drinks', 'snacks', 'pantry', 'frozen', 'dairy', 'meat', 'bakery', 'produce'],
+};
+
 function rand(seed: { v: number }): number {
   seed.v = (seed.v * 1664525 + 1013904223) % 4294967296;
   return seed.v / 4294967296;
@@ -47,6 +53,7 @@ export function loadDemoData(names: string[]) {
       items,
       total: Math.round(items.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100,
       by: people[0],
+      route: ROUTES[store]?.filter((id) => items.some((i) => i.category === id)),
       demo: true,
     };
     void db.set('trips', trip);

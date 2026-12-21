@@ -66,6 +66,25 @@ export function parseSize(name: string): { amount: number; unit: 'L' | 'kg' | 'u
   return null;
 }
 
+/**
+ * Several things written in one go: "leche, huevos y pan", or a message pasted from a chat with one
+ * per line. Bullets, numbering and who sent it are dropped.
+ */
+export function splitEntries(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split(/[\n\r;•]+/)) {
+    const clean = line
+      .replace(/^\s*\[[^\]]*\d[^\]]*\]\s*(?:[^:]{1,40}:)?/, '')
+      .replace(/^\s*(?:[-*–—✓✔☐☑▪◦]|\[[ xX]?\]|\d{1,2}[.)](?=\s))\s*/, '');
+    // A comma between digits is a decimal: "1,5 lb de queso".
+    const parts = clean.split(/,(?!\d)/);
+    // "leche, huevos y pan" ends in two things; "arroz y frijoles" on its own could be one.
+    const last = parts.length > 1 ? parts.pop()!.split(/\s+(?:y|and)\s+/) : [];
+    for (const part of [...parts, ...last]) if (/[\p{L}\d]/u.test(part)) out.push(part.trim().replace(/[.\s]+$/, ''));
+  }
+  return out;
+}
+
 /** Split "2 leche", "leche x2" or "leche" into a quantity and a name. */
 export function parseEntry(text: string): { name: string; qty: number } {
   const t = text.trim().replace(/\s+/g, ' ');

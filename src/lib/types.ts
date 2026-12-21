@@ -43,6 +43,8 @@ export interface Trip {
   /** What was actually paid. Equals the item sum unless a receipt total was entered. */
   total: number;
   by: string;
+  /** The aisles in the order they were walked, when the checks told. It's how each store's route is learned. */
+  route?: CategoryId[];
   demo?: boolean;
 }
 

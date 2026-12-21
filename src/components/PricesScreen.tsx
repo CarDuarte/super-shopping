@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, Scale, Search, Trophy } from 'lucide-react';
-import { addFromHit, bestKnownPrice, linkProduct } from '../lib/actions';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AlertTriangle, Check, ExternalLink, Plus, Scale, Search, Trophy, X } from 'lucide-react';
+import { addFromHit, addItem, bestKnownPrice, linkProduct } from '../lib/actions';
 import { LIVE_STORES, SEARCH_STORES, STORES, storeDef } from '../lib/catalog';
 import { db, useCollection } from '../lib/db';
 import { dateShort, money } from '../lib/format';
 import { useL } from '../lib/i18n';
-import { matchScore, parseSize } from '../lib/match';
+import { matchScore, normalize, parseSize } from '../lib/match';
+import { compareFromMemory, memoryOf, priceBook, type OwnComparison } from '../lib/memory';
 import { usePrefs } from '../lib/prefs';
 import { compareBasket, groupByProduct, livePricesAvailable, searchAll, type BasketComparison, type StoreResult } from '../lib/prices';
 import type { PriceHit, StoreId } from '../lib/types';
-import { Empty, Sheet, StoreDot, toast } from './ui';
+import { AisleIcon } from './art';
+import { Empty, Header, Sheet, StoreDot, toast } from './ui';
 
 function unitPrice(hit: PriceHit): string | null {
   const size = parseSize(hit.name);
@@ -20,7 +22,7 @@ function unitPrice(hit: PriceHit): string | null {
 }
 
 /** Search box plus results. Used on the Prices tab (to add to the list) and when linking a price to an item. */
-export function PriceSearch(props: { initialQuery?: string; onPick: (hit: PriceHit) => void; pickLabel: string; quick?: string[] }) {
+export function PriceSearch(props: { initialQuery?: string; onPick: (hit: PriceHit) => void; pickLabel: string; quick?: string[]; /** Shown until something is searched. */ idle?: ReactNode }) {
   const L = useL();
   const prefs = usePrefs();
   const products = useCollection('products');
@@ -70,18 +72,24 @@ export function PriceSearch(props: { initialQuery?: string; onPick: (hit: PriceH
       .map((x) => x.p);
   }, [products, searched]);
 
+  const clear = () => { run.current++; setQuery(''); setSearched(''); setResults(null); setLoading(false); };
+
   return (
     <div className="price-search">
       <form className="add-bar" onSubmit={(e) => { e.preventDefault(); void search(); (document.activeElement as HTMLElement)?.blur(); }}>
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={L('Buscar producto… ej. leche entera', 'Search a product… e.g. whole milk')} aria-label={L('Buscar producto', 'Search a product')} enterKeyHint="search" />
-        <button className="btn btn-primary btn-square" type="submit" aria-label={L('Buscar', 'Search')} disabled={query.trim().length < 2}><Search size={20} /></button>
+        {searched && query.trim() === searched
+          ? <button className="btn btn-outline btn-square" type="button" onClick={clear} aria-label={L('Borrar la búsqueda', 'Clear the search')}><X size={22} /></button>
+          : <button className="btn btn-primary btn-square" type="submit" aria-label={L('Buscar', 'Search')} disabled={query.trim().length < 2}><Search size={20} /></button>}
       </form>
 
       {!searched && props.quick && props.quick.length > 0 && (
-        <div className="chips">
+        <div className="chips chips-scroll">
           {props.quick.map((q) => <button className="chip" key={q} onClick={() => void search(q)}><Search size={14} /> {q}</button>)}
         </div>
       )}
+
+      {!searched && props.idle}
 
       {!live && (
         <div className="notice">
@@ -120,7 +128,7 @@ export function PriceSearch(props: { initialQuery?: string; onPick: (hit: PriceH
       {live && results && !loading && (
         <>
           {failed.length > 0 && (
-            <div className="notice warn">⚠ {L('Sin respuesta de', 'No answer from')} {failed.map((f) => storeDef(f.store).name).join(', ')}</div>
+            <div className="notice warn"><AlertTriangle size={16} /> {L('Sin respuesta de', 'No answer from')} {failed.map((f) => storeDef(f.store).name).join(', ')}</div>
           )}
           <div className="filter-row">
             <div className="chips chips-scroll">
@@ -192,13 +200,13 @@ export function PriceSearch(props: { initialQuery?: string; onPick: (hit: PriceH
           )}
 
           {compared.length === 0 && rest.length === 0 && (
-            <Empty emoji="🔎" title={L('Sin resultados', 'No results')}>{L('Prueba con otra palabra o una marca.', 'Try another word or a brand.')}</Empty>
+            <Empty art={<Search size={44} />} title={L('Sin resultados', 'No results')}>{L('Prueba con otra palabra o una marca.', 'Try another word or a brand.')}</Empty>
           )}
         </>
       )}
 
       {!live && searched && remembered.length === 0 && (
-        <Empty emoji="🔎" title={L('Aún no hay precios guardados para eso', 'No saved prices for that yet')} />
+        <Empty art={<Search size={44} />} title={L('Aún no hay precios guardados para eso', 'No saved prices for that yet')} />
       )}
     </div>
   );
@@ -207,31 +215,96 @@ export function PriceSearch(props: { initialQuery?: string; onPick: (hit: PriceH
 export function PricesScreen() {
   const L = useL();
   const items = useCollection('items');
-  const open = items.filter((i) => !i.checked);
+  const trips = useCollection('trips');
   const [basket, setBasket] = useState(false);
+  const [now] = useState(Date.now);
   const live = livePricesAvailable();
+  const open = items.filter((i) => !i.checked);
+  const memory = memoryOf(trips);
+  const own = compareFromMemory(memory, open, now);
+  const book = useMemo(() => priceBook(memory, now, 12), [memory, now]);
+  const listed = new Set(items.map((i) => normalize(i.name)));
   return (
-    <div className="screen">
-      {live && open.length > 0 && (
-        <button className="card cta" onClick={() => setBasket(true)}>
-          <Scale size={26} />
-          <div className="grow">
-            <b>{L('¿Dónde me sale más barata la lista?', 'Where is my list cheapest?')}</b>
-            <div className="hint">{L(`Compara los ${open.length} productos de tu lista en La Colonia, Walmart y Paiz`, `Compare the ${open.length} items on your list at La Colonia, Walmart and Paiz`)}</div>
-          </div>
-        </button>
-      )}
-      <PriceSearch
-        pickLabel={L('+ Lista', '+ List')}
-        quick={open.slice(0, 6).map((i) => i.name)}
-        onPick={(hit) => { addFromHit(hit); toast(L('Agregado a la lista', 'Added to the list'), { tone: 'ok' }); }}
-      />
-      <p className="footnote">
-        {L('Precios del catálogo en línea de cada tienda; en el pasillo pueden variar. PriceSmart no publica códigos de barras, así que sus productos aparecen en la búsqueda pero no se emparejan con los de las otras tiendas.',
-          "Prices come from each store's online catalog; shelf prices can differ. PriceSmart doesn't publish barcodes, so its products show up in searches but aren't matched with the other stores'.")}
+    <>
+      <Header title={L('Precios', 'Prices')} />
+      <div className="screen">
+        <PriceSearch
+          pickLabel={L('+ Lista', '+ List')}
+          quick={open.slice(0, 6).map((i) => i.name)}
+          onPick={(hit) => { addFromHit(hit); toast(L('Agregado a la lista', 'Added to the list'), { tone: 'ok' }); }}
+          idle={
+            <>
+              {live && open.length > 0 && (
+                <button className="card cta" onClick={() => setBasket(true)}>
+                  <Scale size={26} />
+                  <div className="grow">
+                    <b>{L('¿Dónde me sale más barata la lista?', 'Where is my list cheapest?')}</b>
+                    <div className="hint">{L(`Compara los ${open.length} productos con los precios de hoy en La Colonia, Walmart y Paiz`, `Compare the ${open.length} items with today's prices at La Colonia, Walmart and Paiz`)}</div>
+                  </div>
+                </button>
+              )}
+              {own && <OwnBasket own={own} />}
+              {book.length > 0 && (
+                <section className="card">
+                  <h2>{L('Tus precios', 'Your prices')}</h2>
+                  <p className="sub">{L('Lo que más compras y dónde te ha salido más barato últimamente.', "What you buy most and where it's been cheapest lately.")}</p>
+                  <div className="book">
+                    {book.map((b) => (
+                      <div className="book-row" key={b.name}>
+                        <AisleIcon id={b.category} size={2.4} />
+                        <div className="grow">
+                          <div className="row-name">{b.name}</div>
+                          <div className="book-prices">
+                            {b.stores.slice(0, 3).map((p, i) => (
+                              <span key={p.store} className={i === 0 && b.stores.length > 1 && p.price < b.stores[1].price ? 'best' : ''}><StoreDot store={p.store} size={18} /> {p.price.toFixed(2)}</span>
+                            ))}
+                          </div>
+                        </div>
+                        {listed.has(normalize(b.name))
+                          ? <span className="on-list" role="img" aria-label={L('En la lista', 'On the list')}><Check size={20} strokeWidth={3} /></span>
+                          : <button className="icon-btn add" onClick={() => { addItem(b.name); toast(L(`${b.name}: en la lista`, `${b.name}: on the list`), { tone: 'ok' }); }} aria-label={L(`Agregar ${b.name}`, `Add ${b.name}`)}><Plus size={22} /></button>}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          }
+        />
+        <p className="footnote">
+          {L('Precios del catálogo en línea de cada tienda; en el pasillo pueden variar. PriceSmart no publica códigos de barras, así que sus productos aparecen en la búsqueda pero no se emparejan con los de las otras tiendas.',
+            "Prices come from each store's online catalog; shelf prices can differ. PriceSmart doesn't publish barcodes, so its products show up in searches but aren't matched with the other stores'.")}
+        </p>
+        {basket && <BasketSheet onClose={() => setBasket(false)} />}
+      </div>
+    </>
+  );
+}
+
+/** The list at each store, at the prices this household last paid. Needs no signal and no catalog. */
+function OwnBasket({ own }: { own: OwnComparison }) {
+  const L = useL();
+  const [best] = own.totals;
+  const worst = own.totals[own.totals.length - 1];
+  const saved = worst.total - best.total;
+  const even = saved < worst.total * 0.01;
+  return (
+    <section className="card">
+      <h2><Trophy size={18} /> {even ? L('Tu lista sale casi igual en todas', 'Your list costs about the same everywhere') : L(`Tu lista sale mejor en ${storeDef(best.store).name}`, `Your list is cheapest at ${storeDef(best.store).name}`)}</h2>
+      <p className="sub">
+        {even ? '' : L(`${money(saved, 0)} menos que en ${storeDef(worst.store).name}. `, `${money(saved, 0)} less than at ${storeDef(worst.store).name}. `)}
+        {L(`Según lo último que pagaste por ${own.compared} de los ${own.listed} productos de la lista.`, `Going by what you last paid for ${own.compared} of the ${own.listed} items on the list.`)}
       </p>
-      {basket && <BasketSheet onClose={() => setBasket(false)} />}
-    </div>
+      <div className="hbars">
+        {own.totals.map((t) => (
+          <div className="hbar" key={t.store}>
+            <div className="hbar-label"><StoreDot store={t.store} size={20} /> {storeDef(t.store).name}</div>
+            <div className="hbar-track"><div className="hbar-fill" style={{ width: (t.total / worst.total) * 100 + '%' }} /></div>
+            <div className="hbar-value">{money(t.total, 0)}</div>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -282,8 +355,8 @@ function BasketSheet({ onClose }: { onClose: () => void }) {
           <div className="meter"><div className="meter-fill" style={{ width: (progress.total ? (progress.done / progress.total) * 100 : 0) + '%' }} /></div>
         </div>
       )}
-      {error && <div className="notice warn">⚠ {error}</div>}
-      {data && ranked.length === 0 && <Empty emoji="🔎" title={L('No encontré estos productos en línea', "Couldn't find these items online")} />}
+      {error && <div className="notice warn"><AlertTriangle size={16} /> {error}</div>}
+      {data && ranked.length === 0 && <Empty art={<Search size={44} />} title={L('No encontré estos productos en línea', "Couldn't find these items online")} />}
       {data && ranked.length > 0 && (
         <>
           {data.comparableCount > 0 ? (
