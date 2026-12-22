@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { firebaseConfig, isFirebaseConfigured } from './firebase-config';
-import type { Item, Product, SharedSettings, Trip } from './types';
+import type { Item, Kitchen, Product, SharedSettings, Trip } from './types';
 
 /**
  * One small data layer with two homes for the data:
@@ -10,7 +10,7 @@ import type { Item, Product, SharedSettings, Trip } from './types';
  */
 
 export type Col = 'items' | 'trips' | 'products' | 'meta';
-type DocOf<C extends Col> = C extends 'items' ? Item : C extends 'trips' ? Trip : C extends 'products' ? Product : SharedSettings;
+type DocOf<C extends Col> = C extends 'items' ? Item : C extends 'trips' ? Trip : C extends 'products' ? Product : SharedSettings | Kitchen;
 
 const COLS: Col[] = ['items', 'trips', 'products', 'meta'];
 const LS_PREFIX = 'ss:data:';
@@ -47,6 +47,18 @@ function subscribe(l: () => void) {
   return () => listeners.delete(l);
 }
 
+/**
+ * Changes some fields of a record the way Firestore does it: inside a map, the fields that aren't
+ * mentioned stay as they are. Both homes have to agree on this, or saying something about the rice
+ * would forget what was said about the beans on one of them.
+ */
+export function mergeFields(old: any, data: object): any {
+  const isMap = (v: unknown): v is object => typeof v === 'object' && v !== null && !Array.isArray(v);
+  const out = { ...old };
+  for (const [key, value] of Object.entries(data)) out[key] = isMap(value) && isMap(out[key]) ? mergeFields(out[key], value) : value;
+  return out;
+}
+
 // ---------- this device ----------
 
 function readLocal(col: Col): Map<string, any> {
@@ -70,7 +82,7 @@ function localBackend(): Backend {
   };
   return {
     async set(col, id, data) { cache[col].set(id, { ...data, id }); save(col); },
-    async patch(col, id, data) { cache[col].set(id, { ...(cache[col].get(id) ?? {}), ...data, id }); save(col); },
+    async patch(col, id, data) { cache[col].set(id, { ...mergeFields(cache[col].get(id), data), id }); save(col); },
     async remove(col, id) { cache[col].delete(id); save(col); },
     stop() {},
   };

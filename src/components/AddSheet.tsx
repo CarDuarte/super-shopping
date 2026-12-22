@@ -1,20 +1,24 @@
 import { useMemo, useRef, useState } from 'react';
 import { Check, ClipboardPaste, Plus, Sparkles } from 'lucide-react';
-import { addItem, addText, undoAdd, type Added } from '../lib/actions';
+import { addFor, addItem, addText, undoAdd, type Added } from '../lib/actions';
 import { categorize, categoryDef } from '../lib/catalog';
 import { useCollection } from '../lib/db';
 import { money } from '../lib/format';
 import { useL, type Tr } from '../lib/i18n';
 import { knownNames, usualsDue } from '../lib/insights';
+import { needsOf, toBuy, type Need, type Stock } from '../lib/kitchen';
 import { normalize, parseEntry } from '../lib/match';
-import { forPeople, isInSeason, isListed, mealsFor, type Ingredient, type Meal } from '../lib/meals';
+import { isInSeason, mealsFor, type Meal } from '../lib/meals';
+import { setPrefs, usePrefs } from '../lib/prefs';
 import type { Item } from '../lib/types';
-import { AisleIcon } from './art';
+import { AisleIcon, Pot } from './art';
+import { because, forMeal, instead, useHome } from './DinnerSheet';
 import { Qty, Sheet, toast } from './ui';
 
 /** Everything there is to put things on the list with: typing, pasting, what's due, meals, and what's always bought. */
-export function AddSheet({ onClose }: { onClose: () => void }) {
+export function AddSheet({ onClose, onDinner }: { onClose: () => void; onDinner: () => void }) {
   const L = useL();
+  const { people } = usePrefs();
   const items = useCollection('items');
   const trips = useCollection('trips');
   const field = useRef<HTMLInputElement>(null);
@@ -23,6 +27,7 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
   const [meal, setMeal] = useState<Meal | null>(null);
   const [now] = useState(Date.now);
   const month = new Date(now).getMonth() + 1;
+  const home = useHome(now);
 
   const names = useMemo(() => knownNames(trips), [trips]);
   const listed = useMemo(() => new Set(items.map((i) => normalize(i.name))), [items]);
@@ -111,13 +116,18 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
           <section className="add-group">
             <div className="add-head"><h3>{L('¿Qué vas a cocinar?', "What's cooking?")}</h3></div>
             <div className="meals">
-              {mealsFor(month).map((m) => {
-                const left = missing(m, 4, items).length;
+              <button className="meal" onClick={onDinner}>
+                <Pot />
+                <b>{L('Con lo que hay en casa', "With what's at home")}</b>
+                <span className="hint">{L('ideas para hoy', 'ideas for tonight')}</span>
+              </button>
+              {mealsFor(month).filter((m) => !m.quick).map((m) => {
+                const left = toBuy(needsOf(m, people, home, items)).length;
                 return (
                   <button key={m.id} className="meal" onClick={() => setMeal(m)}>
                     <span className="meal-emoji" aria-hidden="true">{m.emoji}</span>
                     <b>{L(m.es, m.en)}</b>
-                    <span className="hint">{left ? L(`faltan ${left}`, `${left} to get`) : L('ya está todo', 'all listed')}</span>
+                    <span className="hint">{left ? L(`faltan ${left}`, `${left} to get`) : L('no falta nada', 'nothing to get')}</span>
                     {isInSeason(m, month) && <span className="badge season">{L('De temporada', 'In season')}</span>}
                   </button>
                 );
@@ -138,7 +148,7 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
         </>
       )}
 
-      {meal && <MealSheet meal={meal} onClose={() => setMeal(null)} onAdded={(added) => { setMeal(null); setLast({ added, more: [] }); }} />}
+      {meal && <MealSheet meal={meal} home={home} now={now} onClose={() => setMeal(null)} onAdded={(added) => { setMeal(null); setLast(added); }} />}
     </Sheet>
   );
 }
@@ -150,23 +160,24 @@ function describe({ added, more }: Added, L: Tr): string {
   return `${one.name}${one.qty > 1 ? ` ×${one.qty}` : ''} · ${L(categoryDef(one.category).es, categoryDef(one.category).en)}`;
 }
 
-/** What a meal still needs, leaving out what's on the list and what a kitchen usually has. */
-function missing(meal: Meal, people: number, items: Item[]): Ingredient[] {
-  const listed = items.map((i) => i.name);
-  return forPeople(meal, people).filter((i) => !i.staple && !isListed(i.name, listed));
+/** Why something isn't ticked: it's on the list already, or it's probably at home. */
+function already(need: Need, now: number, L: Tr): string | null {
+  if (need.listed) return L('Ya está en la lista', 'On the list already');
+  // Oil that was bought months ago still counts as being there, but not because of that.
+  if (need.status === 'there') return need.stock?.status === 'there' ? `${L('Parece que hay', 'Probably at home')}${instead(need)} · ${because(need.stock, now, L)}` : L('Seguro hay en casa', 'Probably at home');
+  return need.status === 'maybe' ? `${L('Quizá ya se acabó', 'May have run out')} · ${because(need.stock, now, L)}` : null;
 }
 
-function MealSheet({ meal, onClose, onAdded }: { meal: Meal; onClose: () => void; onAdded: (items: Item[]) => void }) {
+function MealSheet({ meal, home, now, onClose, onAdded }: { meal: Meal; home: Map<string, Stock>; now: number; onClose: () => void; onAdded: (added: Added) => void }) {
   const L = useL();
+  const { people } = usePrefs();
   const items = useCollection('items');
-  const [people, setPeople] = useState(4);
+  const all = needsOf(meal, people, home, items);
   // What's ticked starts out as what's missing; from there on it's whatever they say.
-  const [ticked, setTicked] = useState(() => new Set(missing(meal, 4, items).map((i) => i.name)));
-  const listed = items.map((i) => i.name);
-  const all = forPeople(meal, people);
+  const [ticked, setTicked] = useState(() => new Set(toBuy(all).map((i) => i.name)));
   const chosen = all.filter((i) => ticked.has(i.name));
   const toggle = (name: string) => setTicked((t) => { const next = new Set(t); if (!next.delete(name)) next.add(name); return next; });
-  const save = () => onAdded(chosen.map((i) => addItem(i.name, { qty: i.qty, note: L(`Para ${meal.es.toLowerCase()}`, `For ${meal.en.toLowerCase()}`) })));
+  const save = () => onAdded(addFor(chosen, forMeal(meal, L)));
 
   return (
     <Sheet
@@ -176,19 +187,19 @@ function MealSheet({ meal, onClose, onAdded }: { meal: Meal; onClose: () => void
     >
       <div className="people">
         <span className="grow">{L('¿Para cuántos?', 'For how many?')}</span>
-        <Qty value={people} onChange={(n) => setPeople(Math.min(20, n))} />
+        <Qty value={people} onChange={(n) => setPrefs({ people: Math.min(20, n) })} />
       </div>
       <div className="card list">
         {all.map((i) => {
           const on = ticked.has(i.name);
-          const here = isListed(i.name, listed);
+          const why = already(i, now, L);
           return (
             <button key={i.name} className="row row-btn" role="checkbox" aria-checked={on} onClick={() => toggle(i.name)}>
               <span className={'check' + (on ? ' check-on' : '')}>{on && <Check size={18} strokeWidth={3.5} />}</span>
               <AisleIcon id={categorize(i.name)} size={2} />
               <span className="row-main">
                 <span className="row-name">{i.name}{i.qty > 1 && <span className="times"> ×{i.qty}</span>}</span>
-                {(here || i.staple) && <span className="row-meta">{here ? L('Ya está en la lista', 'On the list already') : L('Seguro hay en casa', 'Probably at home')}</span>}
+                {why && <span className="row-meta wrap">{why}</span>}
               </span>
             </button>
           );

@@ -220,10 +220,15 @@ export interface Usual {
   daysSince: number;
 }
 
-/**
- * Things bought on a rhythm that are due again and aren't on the list yet.
- * "Due" means at least 80% of the usual gap has gone by since the last purchase.
- */
+/** By this much of the usual gap between purchases, it's time to buy again. */
+export const DUE = 0.8;
+
+/** Days between one purchase and the next, on average. null until it's been bought twice. */
+export function everyDays(dates: number[]): number | null {
+  return dates.length < 2 ? null : (dates[dates.length - 1] - dates[0]) / (dates.length - 1) / DAY;
+}
+
+/** Things bought on a rhythm that are due again and aren't on the list yet. */
 export function usualsDue(trips: Trip[], items: Item[], now: number): Usual[] {
   const onList = new Set(items.map((i) => normalize(i.name)));
   const map = new Map<string, { item: TripItem; dates: number[]; qtys: number[] }>();
@@ -239,12 +244,11 @@ export function usualsDue(trips: Trip[], items: Item[], now: number): Usual[] {
   }
   const out: Usual[] = [];
   for (const [key, e] of map) {
-    if (e.dates.length < 2 || onList.has(key)) continue;
-    const span = e.dates[e.dates.length - 1] - e.dates[0];
-    const everyDays = span / (e.dates.length - 1) / DAY;
+    const every = everyDays(e.dates);
+    if (every === null || onList.has(key)) continue;
     const daysSince = (now - e.dates[e.dates.length - 1]) / DAY;
-    if (everyDays < 1 || daysSince < everyDays * 0.8 || daysSince > everyDays * 4 + 30) continue;
-    out.push({ name: e.item.name, category: e.item.category, ean: e.item.ean, lastPrice: e.item.price, qty: e.qtys.slice(-3).sort((a, b) => a - b)[Math.floor(Math.min(3, e.qtys.length) / 2)], times: e.dates.length, everyDays, daysSince });
+    if (every < 1 || daysSince < every * DUE || daysSince > every * 4 + 30) continue;
+    out.push({ name: e.item.name, category: e.item.category, ean: e.item.ean, lastPrice: e.item.price, qty: e.qtys.slice(-3).sort((a, b) => a - b)[Math.floor(Math.min(3, e.qtys.length) / 2)], times: e.dates.length, everyDays: every, daysSince });
   }
   return out.sort((a, b) => b.daysSince / b.everyDays - a.daysSince / a.everyDays).slice(0, 8);
 }

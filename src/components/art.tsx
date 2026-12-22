@@ -2,8 +2,8 @@ import type { CSSProperties, ReactNode } from 'react';
 import type { CategoryId } from '../lib/types';
 
 /*
- * The app's drawings: one for every aisle, and the basket of the empty list. Drawn here instead of
- * using emoji, which look different on every phone.
+ * The app's drawings: one for every aisle, the basket of the empty list, and the pot on the stove.
+ * Drawn here instead of using emoji, which look different on every phone.
  */
 
 const line = { fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
@@ -116,6 +116,27 @@ export function AisleIcon({ id, size = 2, bare = false }: { id: CategoryId; size
   const box = { width: size + 'rem', height: size + 'rem' };
   if (bare) return <span className="aisle-art" style={box}>{svg}</span>;
   return <span className="aisle-icon" style={{ ...box, '--tint': tint } as CSSProperties}>{svg}</span>;
+}
+
+/** Tonight's dinner on the stove, in the blue speckled enamel every kitchen has one of. */
+export function Pot() {
+  return (
+    <span className="aisle-icon pot" style={{ '--tint': '#3f7cc0' } as CSSProperties}>
+      <svg viewBox="0 0 48 48" width="100%" height="100%" aria-hidden="true">
+        <path className="steam" d="M17 11.5c-2.2-2.4 2.2-4.2 0-7M24 10c-2.2-2.4 2.2-4.2 0-7M31 11.5c-2.2-2.4 2.2-4.2 0-7" {...line} stroke="currentColor" strokeWidth="2" />
+        <path d="M8.5 24H5.8a2.3 2.3 0 0 0 0 6h2.7M39.5 24h2.7a2.3 2.3 0 0 1 0 6h-2.7" {...line} stroke="var(--rim)" strokeWidth="2.6" />
+        <path d="M8 21h32v13.5a8 8 0 0 1-8 8H16a8 8 0 0 1-8-8z" fill="#3a78bf" />
+        <path d="M8 21h32v4.6H8z" fill="#2c61a0" />
+        <path d="M9.5 20.5c0-3.4 6.3-5.5 14.5-5.5s14.5 2.1 14.5 5.5z" fill="#5593d6" />
+        <rect x="5.8" y="19.4" width="36.4" height="3.2" rx="1.6" fill="var(--rim)" />
+        <circle cx="24" cy="14" r="2.1" fill="var(--rim)" />
+        <g fill="#fff" fillOpacity="0.85">
+          <circle cx="14" cy="30" r="0.9" /><circle cx="19.5" cy="35.5" r="1.1" /><circle cx="25" cy="29.5" r="0.8" /><circle cx="30" cy="34.5" r="1" />
+          <circle cx="35" cy="29.5" r="0.9" /><circle cx="24.5" cy="39.2" r="0.8" /><circle cx="13.5" cy="36.5" r="0.7" /><circle cx="34.3" cy="37" r="0.8" /><circle cx="19.5" cy="28" r="0.7" />
+        </g>
+      </svg>
+    </span>
+  );
 }
 
 /** A basket full of the week's things, for a list with nothing on it. */

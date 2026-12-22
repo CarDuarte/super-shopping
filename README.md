@@ -4,10 +4,10 @@ A shared grocery list for Tegucigalpa with live store prices, a barcode scanner 
 tracking. Android app (APK built by GitHub on every push to `main`), plus a web version so an
 iPhone can share the same list.
 
-| | | |
-|---|---|---|
-| ![The list](screenshots/list.png) | ![Shopping, in the dark theme](screenshots/shopping.png) | ![Adding things](screenshots/add.png) |
-| ![The receipt at the end](screenshots/receipt.png) | ![Prices](screenshots/prices.png) | ![Spending](screenshots/spending.png) |
+| | | | |
+|---|---|---|---|
+| ![The list](screenshots/list.png) | ![Shopping, in the dark theme](screenshots/shopping.png) | ![Adding things](screenshots/add.png) | ![The receipt at the end](screenshots/receipt.png) |
+| ![What to cook tonight](screenshots/dinner.png) | ![What's probably at home](screenshots/home.png) | ![Prices](screenshots/prices.png) | ![Spending](screenshots/spending.png) |
 
 ## What it does
 
@@ -22,7 +22,14 @@ iPhone can share the same list.
   item to see everything you've paid for it.
 - **Many ways to add** — several at once (`leche, huevos y pan`), a list pasted from a chat, what's due
   again going by your own rhythm, and meals: baleadas, plato típico, nacatamales in December and a dozen
-  more put their ingredients on the list, for as many people as you say.
+  more put their ingredients on the list, for as many people as you say. What's probably at home is left out.
+- **What can we cook tonight?** — suggests dinners from what's probably still at home. It goes by your
+  finished trips: when each thing was bought and how much of it, how long it usually lasts, and how often
+  you buy it. First come the dinners you could make now, starting with the ones that use what's about to go
+  bad, and then the ones that are a thing or two short; one tap puts only that on the list. It's a guess, so
+  one tap also corrects it (*we're out of this*, *we do have this*, *we cooked this*) and the other phone
+  sees it too. Cooking something uses up what was fresh, and the same dinner isn't suggested the next day.
+  With no trips yet, tick what you have and see what comes up.
 - **Live prices** — searches the online catalogs of **La Colonia, Walmart, Paiz and PriceSmart** at once.
   The same product (matched by barcode) is shown side by side with the cheapest store marked.
 - **Where is my list cheapest?** — prices the whole list at the three stores and totals only the
@@ -58,7 +65,7 @@ See [SETUP.md](SETUP.md) for the one-time steps: signing key, shared list, iPhon
 ```
 npm install
 npm run dev      # http://localhost:5173, with a proxy standing in for the app's native HTTP
-npm test         # unit tests for matching, aisles and routes, price memory, meals and spending maths
+npm test         # unit tests for matching, aisles and routes, price memory, meals, the kitchen and spending maths
 npm run android  # build the web app and copy it into android/
 ```
 
@@ -66,7 +73,8 @@ Built with React, Vite and Capacitor. Sync is Firestore; the scanner decodes on 
 
 ```
 src/lib/         data layer (local + Firestore), store price lookups, matching, spending maths, the
-                 learned routes (route.ts), past prices (memory.ts) and the meals (meals.ts)
+                 learned routes (route.ts), past prices (memory.ts), the meals (meals.ts), the foods
+                 they're made of (foods.ts) and what's probably at home (kitchen.ts)
 src/components/  the four screens (list, prices, spending, settings), their sheets, the scanner, the
                  receipt, and the aisle drawings (art.tsx)
 android/         the Android wrapper project

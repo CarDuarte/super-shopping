@@ -15,6 +15,9 @@ const BASKET: [string, CategoryId, number, number][] = [
   ['Agua botellón', 'drinks', 45, 0.4], ['Galletas', 'snacks', 34, 0.45], ['Churros', 'snacks', 28, 0.4],
   ['Detergente 2 kg', 'cleaning', 145, 0.25], ['Cloro', 'cleaning', 32, 0.25], ['Papel higiénico 12', 'personal', 168, 0.3],
   ['Shampoo', 'personal', 124, 0.2], ['Pasta dental', 'personal', 56, 0.25], ['Helado 1 L', 'frozen', 118, 0.2],
+  // What it takes for there to be something to cook
+  ['Repollo', 'produce', 26, 0.45], ['Chile dulce', 'produce', 7, 0.55], ['Zanahorias lb', 'produce', 12, 0.4], ['Limones', 'produce', 4, 0.45],
+  ['Salsa de tomate', 'pantry', 16, 0.35], ['Espagueti 200 g', 'pantry', 14, 0.35], ['Jamón', 'meat', 62, 0.3], ['Quesillo lb', 'dairy', 74, 0.25],
 ];
 
 /** How the sample household walks each store. */
@@ -33,7 +36,10 @@ export function loadDemoData(names: string[]) {
   const now = Date.now();
   const stores: StoreId[] = ['colonia', 'colonia', 'walmart', 'paiz', 'pricesmart', 'colonia', 'walmart'];
   const people = names.length ? names : ['Yo', 'Pareja'];
-  for (let daysAgo = 172; daysAgo >= 2; daysAgo -= 6 + Math.floor(rand(seed) * 6)) {
+  // Counted back from the day before yesterday, so there's always something left in the kitchen.
+  const days: number[] = [];
+  for (let d = 2; d <= 172; d += 6 + Math.floor(rand(seed) * 6)) days.unshift(d);
+  for (const daysAgo of days) {
     const store = stores[Math.floor(rand(seed) * stores.length)];
     const storeFactor = store === 'pricesmart' ? 0.93 : store === 'walmart' ? 0.97 : store === 'paiz' ? 1.02 : 1;
     // Prices creep up about 7% over the half year, with some noise.

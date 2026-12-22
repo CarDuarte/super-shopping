@@ -1,11 +1,13 @@
 import { LIVE_STORES, categorize, categorizePath, storeDef } from './catalog';
 import { db, getAll, newId } from './db';
+import type { Stock } from './kitchen';
 import { cleanEan, matchScore, normalize, parseEntry, sameEan, splitEntries } from './match';
+import type { Ingredient, Meal } from './meals';
 import { isBorrowed, memoryOf, toTripItem } from './memory';
 import { getPrefs } from './prefs';
 import { livePricesAvailable, lookupEan, lookupEanAll, priceLine, searchStore } from './prices';
 import { routeOf } from './route';
-import type { CategoryId, Item, PriceHit, Product, StoreId, Trip } from './types';
+import type { CategoryId, Item, Kitchen, PriceHit, Product, StoreId, Trip } from './types';
 
 /** What the screens do to the data: add, check off, link a product, scan, finish a trip. */
 
@@ -79,6 +81,45 @@ export function addText(text: string): Added {
 export function undoAdd({ added, more }: Added) {
   for (const i of added) void db.remove('items', i.id);
   for (const { item, was } of more) void db.patch('items', item.id, { qty: was });
+}
+
+/** What a meal is missing, with a note of what it's for. */
+export function addFor(needs: Ingredient[], note: string): Added {
+  return { added: needs.map((i) => addItem(i.name, { qty: i.qty, note })), more: [] };
+}
+
+// ---------- what's said about the kitchen ----------
+
+/**
+ * Writes down when something was said, and returns how to take it back. Only that number is sent, so
+ * whatever the other phone says meanwhile stays. It counts as later than what it contradicts even if
+ * the other phone's clock runs ahead: otherwise the tap would seem to do nothing.
+ */
+function say(what: 'out' | 'has' | 'cooked', id: string, after = 0): () => void {
+  const before = getAll('meta').find((m) => m.id === 'kitchen')?.[what]?.[id] ?? 0;
+  const write = (at: number) => void db.patch('meta', 'kitchen', { [what]: { [id]: at } } satisfies Partial<Kitchen>);
+  write(Math.max(Date.now(), after + 1));
+  return () => write(before);
+}
+
+/** "We're out of this." */
+export function sayOut(food: string, home: Map<string, Stock>): () => void {
+  return say('out', food, home.get(food)?.at);
+}
+
+/** "We do have this." */
+export function sayHas(food: string, home: Map<string, Stock>): () => void {
+  return say('has', food, home.get(food)?.at);
+}
+
+/** "We cooked this." What it does to the food is worked out from the recipe. */
+export function sayCooked(meal: Meal, home: Map<string, Stock>): () => void {
+  return say('cooked', meal.id, Math.max(0, ...[...home.values()].map((s) => s.at)));
+}
+
+/** "No, we didn't", when it's too late to undo. */
+export function notCooked(meal: Meal) {
+  void db.patch('meta', 'kitchen', { cooked: { [meal.id]: 0 } });
 }
 
 // ---------- automatic prices ----------

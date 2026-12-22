@@ -70,6 +70,21 @@ export interface SharedSettings {
   monthlyBudget?: number;
 }
 
+/**
+ * What someone said about the kitchen, for both phones: when, by food or by meal. The latest thing
+ * said about a food counts, and a later purchase counts over both. Each is a single number, 0 once
+ * it's taken back, so that two phones saying things at the same time don't undo each other.
+ */
+export interface Kitchen {
+  id: 'kitchen';
+  /** "We're out of this." */
+  out?: Record<string, number>;
+  /** "We do have this." */
+  has?: Record<string, number>;
+  /** "We cooked this", by meal. */
+  cooked?: Record<string, number>;
+}
+
 /** A live price found in a store's online catalog. */
 export interface PriceHit {
   store: StoreId;

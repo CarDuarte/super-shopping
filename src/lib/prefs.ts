@@ -12,6 +12,8 @@ export interface Prefs {
   onboarded: boolean;
   /** Keep the screen on while there are things in the cart. */
   awake: boolean;
+  /** How many sit down to eat: what a meal's quantities are for. */
+  people: number;
 }
 
 const KEY = 'ss:prefs';
@@ -26,6 +28,7 @@ function load(): Prefs {
     tripBudget: 0,
     onboarded: false,
     awake: true,
+    people: 4,
   };
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') };

@@ -14,6 +14,7 @@ import { aisleOrder } from '../lib/route';
 import type { CategoryId, Item, Trip } from '../lib/types';
 import { AddSheet } from './AddSheet';
 import { AisleIcon, Basket } from './art';
+import { DinnerSheet, TonightCard } from './DinnerSheet';
 import { BudgetSheet, CheckoutSheet, ItemSheet, StoreSheet } from './ListSheets';
 import { Receipt } from './Receipt';
 import { Scanner } from './Scanner';
@@ -28,7 +29,7 @@ export function ListScreen({ onSpending }: { onSpending: () => void }) {
   const items = useCollection('items');
   const trips = useCollection('trips');
   const settings = useCollection('meta').find((m) => m.id === 'settings');
-  const [open, setOpen] = useState<'add' | 'store' | 'budget' | 'checkout' | 'scan' | null>(null);
+  const [open, setOpen] = useState<'add' | 'dinner' | 'store' | 'budget' | 'checkout' | 'scan' | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(true);
   const [paid, setPaid] = useState<{ trip: Trip; budget: number } | null>(null);
@@ -57,6 +58,7 @@ export function ListScreen({ onSpending }: { onSpending: () => void }) {
   // Initials only earn their space when more than one person is adding things.
   const showWho = new Set(items.map((i) => i.addedBy)).size > 1;
   const store = prefs.store === 'other' ? L('Otra tienda', 'Another store') : storeDef(prefs.store).name;
+  const tonight = <TonightCard now={now} onOpen={() => setOpen('dinner')} />;
   const goTo = (id: CategoryId) => document.getElementById('aisle-' + id)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 
   return (
@@ -99,6 +101,7 @@ export function ListScreen({ onSpending }: { onSpending: () => void }) {
           </Empty>
         )}
         {usuals.length > 0 && picked === 0 && <DueCard usuals={usuals} onPick={() => setOpen('add')} />}
+        {picked === 0 && tonight}
 
         {items.length > 0 && left.length === 0 && held.size === 0 && (
           <section className="card all-done">
@@ -136,6 +139,8 @@ export function ListScreen({ onSpending }: { onSpending: () => void }) {
             )}
           </section>
         )}
+        {/* In the store the list goes first, but what's for dinner still comes up. */}
+        {picked > 0 && tonight}
       </div>
 
       <div className="action-bar">
@@ -150,7 +155,8 @@ export function ListScreen({ onSpending }: { onSpending: () => void }) {
         )}
       </div>
 
-      {open === 'add' && <AddSheet onClose={() => setOpen(null)} />}
+      {open === 'add' && <AddSheet onClose={() => setOpen(null)} onDinner={() => setOpen('dinner')} />}
+      {open === 'dinner' && <DinnerSheet now={now} onClose={() => setOpen(null)} />}
       {open === 'store' && <StoreSheet onClose={() => setOpen(null)} />}
       {open === 'budget' && <BudgetSheet onClose={() => setOpen(null)} />}
       {open === 'checkout' && <CheckoutSheet onClose={() => setOpen(null)} onSaved={(trip, budget) => { setOpen(null); setPaid({ trip, budget }); }} />}
