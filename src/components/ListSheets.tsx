@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Check, Search, Sparkles, Trash2 } from 'lucide-react';
-import { cartTotal, finishTrip, linkProduct } from '../lib/actions';
+import { cartTotal, finishTrip, linkProduct, typePrice } from '../lib/actions';
 import { CATEGORIES, STORES, storeDef } from '../lib/catalog';
 import { db, useCollection } from '../lib/db';
 import { dateShort, fromDateInput, money, toDateInput } from '../lib/format';
 import { useL } from '../lib/i18n';
 import { budgetStatus, suggestTripBudget } from '../lib/insights';
-import { judgePrice, memoryOf, pricesByStore } from '../lib/memory';
+import { isBorrowed, judgePrice, memoryOf, pricesByStore } from '../lib/memory';
 import { setPrefs, usePrefs } from '../lib/prefs';
 import { aisleOrder } from '../lib/route';
 import type { CategoryId, Item, Trip } from '../lib/types';
@@ -37,7 +37,7 @@ export function ItemSheet({ item, onClose }: { item: Item; onClose: () => void }
         </div>
         <label className="field grow">
           <span>{L('Precio por unidad', 'Price each')}</span>
-          <PriceInput value={item.price} onCommit={(price) => patch({ price })} className="price-wide" />
+          <PriceInput value={item.price} onCommit={(price, touched) => typePrice(item, price, touched)} className="price-wide" />
         </label>
       </div>
       <label className="field">
@@ -56,7 +56,7 @@ export function ItemSheet({ item, onClose }: { item: Item; onClose: () => void }
           <h2>{L('Lo que has pagado', "What you've paid")}</h2>
           <PriceLine paid={known.paid} />
           {stores.map((p) => (
-            <button key={p.store} className="offer" onClick={() => patch({ price: p.price, priceStore: p.store })} aria-label={L(`Usar ${money(p.price)} de ${storeDef(p.store).name}`, `Use ${money(p.price)} from ${storeDef(p.store).name}`)}>
+            <button key={p.store} className="offer" onClick={() => patch({ price: p.price, priceStore: p.store, typed: false })} aria-label={L(`Usar ${money(p.price)} de ${storeDef(p.store).name}`, `Use ${money(p.price)} from ${storeDef(p.store).name}`)}>
               <StoreDot store={p.store} />
               <span className="grow">{storeDef(p.store).name} <span className="hint">{dateShort(p.at)}</span></span>
               <b>{money(p.price)}</b>
@@ -121,7 +121,8 @@ export function StoreSheet({ onClose }: { onClose: () => void }) {
                 <span className="row-name">{s.id === 'other' ? L('Otra tienda', 'Another store') : s.name}</span>
                 <span className="row-meta">{there.length
                   ? L(`${there.length} ${there.length === 1 ? 'compra' : 'compras'} · la última el ${dateShort(last)}`, `${there.length} ${there.length === 1 ? 'trip' : 'trips'} · last on ${dateShort(last)}`)
-                  : L('Sin compras todavía', 'No trips yet')}</span>
+                  : s.host || s.id === 'other' ? L('Sin compras todavía', 'No trips yet')
+                  : L('Sin precios en línea: aprende de tus compras', 'No prices online: it learns from your trips')}</span>
               </span>
               {on && <Check size={22} strokeWidth={3} className="on-mark" />}
             </button>
@@ -189,6 +190,8 @@ export function CheckoutSheet({ onClose, onSaved }: { onClose: () => void; onSav
   const [receipt, setReceipt] = useState<number | undefined>();
   const sum = cartTotal(items);
   const missing = cart.filter((i) => !i.price).length;
+  const borrowed = cart.filter((i) => isBorrowed(i, store)).length;
+  const here = store === 'other' ? L('esta tienda', 'this store') : storeDef(store).name;
   const total = receipt ?? sum;
   const memory = memoryOf(trips);
   const month = settings?.monthlyBudget ? budgetStatus(trips, settings.monthlyBudget, Date.now()) : null;
@@ -221,24 +224,34 @@ export function CheckoutSheet({ onClose, onSaved }: { onClose: () => void; onSav
       <div className="section-label">{L(`${cart.length} productos`, `${cart.length} items`)}</div>
       <div className="card list">
         {cart.map((i) => {
-          const verdict = judgePrice(memory, { ...i, priceStore: store }, store, Date.now());
+          const from = isBorrowed(i, store) ? storeDef(i.priceStore!).name : null;
+          const verdict = from ? null : judgePrice(memory, { ...i, priceStore: store }, store, Date.now());
           return (
             <div className="row" key={i.id}>
               <div className="row-main">
                 <div className="row-name">{i.name}{i.qty > 1 && <span className="times"> ×{i.qty}</span>}</div>
-                {(verdict || (i.qty > 1 && i.price)) && (
+                {(verdict || from || (i.qty > 1 && i.price)) && (
                   <div className="row-meta wrap">
                     {i.qty > 1 && i.price ? <span>{money(i.price * i.qty)}</span> : null}
+                    {from && <span>≈ {L(`precio de ${from}`, `${from}'s price`)}</span>}
                     {verdict && <PriceNote verdict={verdict} />}
                   </div>
                 )}
               </div>
-              <PriceInput value={i.price} onCommit={(v) => void db.patch('items', i.id, { price: v })} ariaLabel={L(`Precio de ${i.name}`, `Price of ${i.name}`)} />
+              <PriceInput value={i.price} onCommit={(v, touched) => typePrice(i, v, touched)} ariaLabel={L(`Precio de ${i.name}`, `Price of ${i.name}`)} />
             </div>
           );
         })}
       </div>
       {missing > 0 && <div className="notice warn"><AlertTriangle size={16} /> {L(`${missing} sin precio. Se guardarán en L 0.00; puedes poner el total del recibo abajo.`, `${missing} without a price. They'll be saved as L 0.00; you can enter the receipt total below.`)}</div>}
+
+      {borrowed > 0 && (
+        <div className="notice">
+          {borrowed === 1
+            ? L(`Un precio es de otra tienda. Corrígelo con el recibo para que la app aprenda el de ${here}.`, `One price is another store's. Correct it from the receipt so the app learns the one at ${here}.`)
+            : L(`${borrowed} precios son de otras tiendas. Corrígelos con el recibo para que la app aprenda los de ${here}.`, `${borrowed} prices are other stores'. Correct them from the receipt so the app learns the ones at ${here}.`)}
+        </div>
+      )}
 
       <div className="totals">
         <div><span>{L('Suma de productos', 'Sum of items')}</span><b>{money(sum)}</b></div>

@@ -1,4 +1,4 @@
-export type StoreId = 'colonia' | 'walmart' | 'paiz' | 'pricesmart' | 'other';
+export type StoreId = 'colonia' | 'walmart' | 'paiz' | 'pricesmart' | 'supercoop' | 'other';
 
 export type CategoryId =
   | 'produce' | 'meat' | 'dairy' | 'bakery' | 'pantry' | 'drinks' | 'snacks'
@@ -19,6 +19,8 @@ export interface Item {
   price?: number;
   /** Where that price came from. */
   priceStore?: StoreId;
+  /** Someone typed the price, off a shelf or a receipt, so it's what it costs wherever the trip is. */
+  typed?: boolean;
   ean?: string;
   productName?: string;
   image?: string;
@@ -28,6 +30,8 @@ export interface TripItem {
   name: string;
   qty: number;
   price: number;
+  /** The price is another store's, never corrected: good enough for the total, but not what it costs here. */
+  guess?: boolean;
   category: CategoryId;
   ean?: string;
   productName?: string;

@@ -38,7 +38,7 @@ export function Receipt({ trip, budget, onClose, onSpending }: { trip: Trip; bud
           <hr />
           <dl>
             {diff !== null && <div><dt>{L('Contra lo de siempre', 'Against the usual')}</dt><dd>{small ? L('casi igual', 'about the same') : diff > 0 ? L(`${money(diff, 0)} más`, `${money(diff, 0)} more`) : L(`${money(-diff, 0)} menos`, `${money(-diff, 0)} less`)}</dd></div>}
-            {budget > 0 && <div><dt>{L('Presupuesto de hoy', "Today's budget")}</dt><dd>{kept ? L(`sobraron ${money(budget - trip.total, 0)}`, `${money(budget - trip.total, 0)} to spare`) : L(`${money(trip.total - budget, 0)} de más`, `${money(trip.total - budget, 0)} over`)}</dd></div>}
+            {budget > 0 && <div><dt>{L('Presupuesto', "Today's budget")}</dt><dd>{kept ? L(`sobraron ${money(budget - trip.total, 0)}`, `${money(budget - trip.total, 0)} to spare`) : L(`${money(trip.total - budget, 0)} de más`, `${money(trip.total - budget, 0)} over`)}</dd></div>}
             {month && <div><dt>{L('Este mes', 'This month')}</dt><dd>{month.left >= 0 ? L(`quedan ${money(month.left, 0)}`, `${money(month.left, 0)} left`) : L(`${money(-month.left, 0)} de más`, `${money(-month.left, 0)} over`)}</dd></div>}
           </dl>
           {recap.up.length + recap.down.length > 0 && (

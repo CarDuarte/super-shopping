@@ -178,7 +178,7 @@ export function priceChanges(trips: Trip[]): PriceChange[] {
   const map = new Map<string, { name: string; points: { at: number; price: number; store: StoreId }[] }>();
   for (const t of [...trips].sort((a, b) => a.date - b.date)) {
     for (const i of t.items) {
-      if (!(i.price > 0)) continue;
+      if (!(i.price > 0) || i.guess) continue;
       const key = productKey(i);
       const e = map.get(key) ?? { name: i.name, points: [] };
       e.points.push({ at: t.date, price: i.price, store: t.store });

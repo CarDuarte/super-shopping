@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AlertTriangle, Check, ChevronDown, Pencil, Plus, ScanBarcode, ShoppingCart, Sparkles, StickyNote } from 'lucide-react';
-import { addItem, autoPriceMissing, cartTotal, pricingNow, setChecked, subscribePricing } from '../lib/actions';
+import { addItem, autoPriceMissing, cartTotal, pricingNow, setChecked, subscribePricing, typePrice } from '../lib/actions';
 import { useAwake } from '../lib/awake';
 import { categoryDef, storeDef } from '../lib/catalog';
 import { db, useCollection } from '../lib/db';
@@ -8,7 +8,7 @@ import { money } from '../lib/format';
 import { useL, type Tr } from '../lib/i18n';
 import { budgetStatus, usualsDue, type Usual } from '../lib/insights';
 import { normalize } from '../lib/match';
-import { judgePrice, memoryOf, type Verdict } from '../lib/memory';
+import { isBorrowed, judgePrice, memoryOf, type Verdict } from '../lib/memory';
 import { usePrefs } from '../lib/prefs';
 import { aisleOrder } from '../lib/route';
 import type { CategoryId, Item, Trip } from '../lib/types';
@@ -49,7 +49,8 @@ export function ListScreen({ onSpending }: { onSpending: () => void }) {
   const { order, learnedFrom } = useMemo(() => aisleOrder(trips, prefs.store), [trips, prefs.store]);
   const aisles = order.filter((id) => items.some((i) => i.category === id));
   const memory = memoryOf(trips);
-  const verdict = (i: Item) => judgePrice(memory, i, prefs.store, now);
+  // In the cart, what matters is this store's price; another one's says nothing until it's corrected.
+  const verdict = (i: Item) => (i.checked && isBorrowed(i, prefs.store) ? null : judgePrice(memory, i, prefs.store, now));
   const usuals = useMemo(() => usualsDue(trips, items, now), [trips, items, now]);
   const month = settings?.monthlyBudget ? budgetStatus(trips, settings.monthlyBudget, now) : null;
   const editingItem = items.find((i) => i.id === editing);
@@ -267,7 +268,7 @@ function ItemRow({ item, verdict, showWho, onOpen }: { item: Item; verdict: Verd
   const total = item.price != null && !item.checked ? item.price * item.qty : null;
   // The store only when the price comes from another one: they know where they're shopping.
   const { store } = usePrefs();
-  const elsewhere = item.priceStore && item.priceStore !== store && !verdict?.cheaper ? storeDef(item.priceStore).name : null;
+  const elsewhere = isBorrowed(item, store) && !verdict?.cheaper ? storeDef(item.priceStore!).name : null;
   return (
     <div className={'row' + (item.checked ? ' row-done' : '')} onClick={onOpen}>
       <button
@@ -282,10 +283,11 @@ function ItemRow({ item, verdict, showWho, onOpen }: { item: Item; verdict: Verd
       <div className="row-main">
         <div className="row-name">{item.name}{item.qty > 1 && item.checked && <span className="times"> ×{item.qty}</span>}</div>
         {linked && <div className="row-meta"><span className="clip">{linked}</span></div>}
-        {(item.note || fetching || total !== null || verdict) && (
+        {(item.note || fetching || total !== null || verdict || elsewhere) && (
           <div className="row-meta wrap">
             {fetching && <span className="nowrap">{L('Buscando precio…', 'Finding price…')}</span>}
             {total !== null && <span className="nowrap">≈ {money(total)}{elsewhere ? ` · ${elsewhere}` : ''}</span>}
+            {total === null && elsewhere && <span className="nowrap">≈ {L(`precio de ${elsewhere}`, `${elsewhere}'s price`)}</span>}
             {verdict && <PriceNote verdict={verdict} />}
             {item.note && <span className="note-text"><StickyNote size={13} /> {item.note}</span>}
           </div>
@@ -293,7 +295,7 @@ function ItemRow({ item, verdict, showWho, onOpen }: { item: Item; verdict: Verd
       </div>
       {showWho && !item.checked && <Avatar name={item.addedBy} />}
       {item.checked ? (
-        <PriceInput value={item.price} onCommit={(v) => void db.patch('items', item.id, { price: v })} ariaLabel={L(`Precio de ${item.name}`, `Price of ${item.name}`)} />
+        <PriceInput value={item.price} onCommit={(v, touched) => typePrice(item, v, touched)} ariaLabel={L(`Precio de ${item.name}`, `Price of ${item.name}`)} />
       ) : (
         <Qty quiet value={item.qty} onChange={(qty) => void db.patch('items', item.id, { qty })} />
       )}

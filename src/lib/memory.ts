@@ -1,5 +1,5 @@
 import { normalize } from './match';
-import type { CategoryId, Item, StoreId, Trip } from './types';
+import type { CategoryId, Item, StoreId, Trip, TripItem } from './types';
 
 /**
  * What the household has paid before, and what that says about a price today. Everything here comes
@@ -28,6 +28,22 @@ export interface PriceMemory {
   all: Remembered[];
 }
 
+/**
+ * Whether the price on an item is some other store's: a catalog's, or what it cost there last time.
+ * Stores that publish nothing start out with these until someone types what's on the shelf.
+ */
+export function isBorrowed(item: Pick<Item, 'price' | 'priceStore' | 'typed'>, store: StoreId): boolean {
+  return item.price != null && !item.typed && item.priceStore !== undefined && item.priceStore !== store;
+}
+
+/** A thing from the cart as it goes into the finished trip. */
+export function toTripItem(i: Item, store: StoreId): TripItem {
+  return {
+    name: i.name, qty: i.qty, price: i.price ?? 0, category: i.category, ean: i.ean, productName: i.productName, addedBy: i.addedBy,
+    ...(isBorrowed(i, store) ? { guess: true } : {}),
+  };
+}
+
 const eanKey = (ean: string) => ean.replace(/^0+/, '');
 
 export function rememberPrices(trips: Trip[]): PriceMemory {
@@ -42,7 +58,7 @@ export function rememberPrices(trips: Trip[]): PriceMemory {
   // Newest first, so the latest wording and aisle are the ones kept.
   for (const t of [...trips].sort((a, b) => b.date - a.date)) {
     for (const i of t.items) {
-      const paid = { price: i.price, store: t.store, at: t.date };
+      const paid = { price: i.guess ? 0 : i.price, store: t.store, at: t.date };
       note(byName, normalize(i.name), i.name, i.category, paid);
       if (i.ean) note(byEan, eanKey(i.ean), i.name, i.category, paid);
     }
@@ -84,7 +100,7 @@ export interface Verdict {
 }
 
 /** Whether the price on an item is out of the ordinary, or null when there is nothing worth saying. */
-export function judgePrice(memory: PriceMemory, item: Pick<Item, 'name' | 'ean' | 'price' | 'priceStore'>, shopping: StoreId, now: number): Verdict | null {
+export function judgePrice(memory: PriceMemory, item: Pick<Item, 'name' | 'ean' | 'price' | 'priceStore' | 'typed'>, shopping: StoreId, now: number): Verdict | null {
   const price = item.price;
   if (!price) return null;
   const known = memory.find(item);
@@ -92,7 +108,7 @@ export function judgePrice(memory: PriceMemory, item: Pick<Item, 'name' | 'ean' 
   const usual = usualPrice(known.paid);
   const pct = price / usual - 1;
   const change = Math.abs(pct) >= NOTABLE && Math.abs(price - usual) >= 1 ? pct : null;
-  const here = item.priceStore ?? shopping;
+  const here = item.typed ? shopping : item.priceStore ?? shopping;
   const best = pricesByStore(known.paid, now).find((p) => p.store !== here && p.store !== 'other');
   const cheaper = best && best.price <= price * (1 - NOTABLE) && price - best.price >= 2 ? best : null;
   return change === null && !cheaper ? null : { usual, change, cheaper };
@@ -187,6 +203,7 @@ export function recapTrip(trip: Trip, trips: Trip[]): Recap {
   const same = earlier.filter((t) => t.store === trip.store).sort((a, b) => b.date - a.date).slice(0, 6);
   const memory = rememberPrices(earlier);
   const moved = trip.items
+    .filter((i) => !i.guess)
     .map((i) => ({ name: i.name, price: i.price, pct: judgePrice(memory, i, trip.store, trip.date)?.change ?? 0 }))
     .filter((i) => i.pct !== 0);
   return {

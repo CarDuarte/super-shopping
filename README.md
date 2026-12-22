@@ -40,8 +40,13 @@ iPhone can share the same list.
   how the prices of the things you buy again have moved.
 - **Extras** — repeat a past trip, CSV export, Spanish/English, light/dark.
 
-PriceSmart has no open online catalog, so its prices are the ones the app learns when you scan or
-finish a trip there. Catalog prices can differ from the shelf.
+**SuperCoop** publishes no prices online, so the app learns them there: scanning something asks what it
+costs, and finishing a trip remembers the prices you typed. Until then the list borrows another store's
+price and says so; a borrowed price that was never corrected counts towards the trip's total, but not as
+a SuperCoop price. The same goes for any other store without a catalog.
+
+PriceSmart's search gives no barcodes, so its products aren't matched one to one with the other stores'.
+Catalog prices can differ from the shelf.
 
 ## Getting the app
 

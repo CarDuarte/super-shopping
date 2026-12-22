@@ -64,7 +64,9 @@ export function Header({ title, left, children }: { title?: string; left?: React
 export function Sheet(props: { title?: ReactNode; onClose: () => void; children: ReactNode; full?: boolean; footer?: ReactNode }) {
   const L = useL();
   const box = useRef<HTMLDivElement>(null);
-  useBack(props.onClose);
+  // Out of the field first: fields save what's typed in them on the way out.
+  const close = () => { (document.activeElement as HTMLElement | null)?.blur?.(); props.onClose(); };
+  useBack(close);
   // Whoever moves with a keyboard or a screen reader starts inside the sheet, and goes back to where they were.
   useEffect(() => {
     const from = document.activeElement as HTMLElement | null;
@@ -73,16 +75,16 @@ export function Sheet(props: { title?: ReactNode; onClose: () => void; children:
     return () => { if (from && !/^(INPUT|TEXTAREA|SELECT)$/.test(from.tagName)) from.focus({ preventScroll: true }); };
   }, []);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') props.onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
   return (
-    <div className="sheet-backdrop" onClick={props.onClose}>
+    <div className="sheet-backdrop" onClick={close}>
       <div ref={box} tabIndex={-1} className={'sheet' + (props.full ? ' sheet-full' : '')} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
           <div className="sheet-title">{props.title}</div>
-          <button className="icon-btn" onClick={props.onClose} aria-label={L('Cerrar', 'Close')}><X size={22} /></button>
+          <button className="icon-btn" onClick={close} aria-label={L('Cerrar', 'Close')}><X size={22} /></button>
         </div>
         <div className="sheet-body">{props.children}</div>
         {props.footer && <div className="sheet-foot">{props.footer}</div>}
@@ -126,7 +128,7 @@ export function Toasts() {
 export function StoreDot({ store, size = 22 }: { store: StoreId; size?: number }) {
   const s = storeDef(store);
   return (
-    <span className="store-dot" style={{ background: s.color, width: size / 16 + 'rem', height: size / 16 + 'rem', fontSize: (size * 0.42) / 16 + 'rem' }} title={s.name} aria-label={s.name}>
+    <span className="store-dot" style={{ background: s.color, color: s.ink, width: size / 16 + 'rem', height: size / 16 + 'rem', fontSize: (size * 0.42) / 16 + 'rem' }} title={s.name} aria-label={s.name}>
       {s.short}
     </span>
   );
@@ -174,11 +176,13 @@ export function PriceNote({ verdict }: { verdict: Verdict }) {
 /**
  * A lempira amount field. It commits when you leave it; a live one also does while you type, for
  * amounts a button right below makes use of: on an iPhone, tapping a button doesn't leave the field.
+ * `touched` tells a price someone typed, even the same one again, from a field that was only visited.
  */
-export function PriceInput(props: { value?: number; onCommit: (v: number | undefined) => void; placeholder?: string; className?: string; ariaLabel?: string; live?: boolean }) {
+export function PriceInput(props: { value?: number; onCommit: (v: number | undefined, touched: boolean) => void; placeholder?: string; className?: string; ariaLabel?: string; live?: boolean }) {
   const [text, setText] = useState(props.value != null ? String(props.value) : '');
   const focused = useRef(false);
-  const commit = (typed: string) => props.onCommit(typed.trim() ? parseMoney(typed) : undefined);
+  const touched = useRef(false);
+  const commit = (typed: string) => props.onCommit(typed.trim() ? parseMoney(typed) : undefined, touched.current);
   useEffect(() => {
     if (!focused.current) setText(props.value != null ? String(props.value) : '');
   }, [props.value]);
@@ -190,8 +194,8 @@ export function PriceInput(props: { value?: number; onCommit: (v: number | undef
         value={text}
         placeholder={props.placeholder ?? '0.00'}
         aria-label={props.ariaLabel ?? 'Precio'}
-        onFocus={(e) => { focused.current = true; e.target.select(); }}
-        onChange={(e) => { setText(e.target.value); if (props.live) commit(e.target.value); }}
+        onFocus={(e) => { focused.current = true; touched.current = false; e.target.select(); }}
+        onChange={(e) => { touched.current = true; setText(e.target.value); if (props.live) commit(e.target.value); }}
         onBlur={() => { focused.current = false; commit(text); }}
         onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
       />

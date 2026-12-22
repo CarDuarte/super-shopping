@@ -1,11 +1,11 @@
 import { LIVE_STORES, categorize, categorizePath, storeDef } from './catalog';
 import { db, getAll, newId } from './db';
 import { cleanEan, matchScore, normalize, parseEntry, sameEan, splitEntries } from './match';
-import { memoryOf } from './memory';
+import { isBorrowed, memoryOf, toTripItem } from './memory';
 import { getPrefs } from './prefs';
 import { livePricesAvailable, lookupEan, lookupEanAll, priceLine, searchStore } from './prices';
 import { routeOf } from './route';
-import type { CategoryId, Item, PriceHit, Product, StoreId, Trip, TripItem } from './types';
+import type { CategoryId, Item, PriceHit, Product, StoreId, Trip } from './types';
 
 /** What the screens do to the data: add, check off, link a product, scan, finish a trip. */
 
@@ -133,7 +133,7 @@ export async function autoPrice(seed: Item): Promise<void> {
         const now = fresh();
         if (!now || now.price != null) return;
         if (hit) {
-          void db.patch('items', now.id, { price: hit.price, priceStore: hit.store });
+          void db.patch('items', now.id, { price: hit.price, priceStore: hit.store, typed: false });
           return;
         }
       }
@@ -146,7 +146,7 @@ export async function autoPrice(seed: Item): Promise<void> {
       const hit = line.picks[getPrefs().store] ?? picks.reduce((a, b) => (b.price < a.price ? b : a));
       // Only tie the item to a barcode when the match is certain; otherwise just take the price.
       if (line.exact) linkProduct(item, hit);
-      else void db.patch('items', item.id, { price: hit.price, priceStore: hit.store });
+      else void db.patch('items', item.id, { price: hit.price, priceStore: hit.store, typed: false });
     } finally {
       const next = waiting.shift();
       if (next) next();
@@ -201,6 +201,17 @@ export function rememberProduct(
   void db.set('products', product);
 }
 
+/** A price someone read off a shelf or a receipt. Leaving the field without typing says nothing. */
+export function typePrice(item: Item, price: number | undefined, touched: boolean) {
+  if (touched) void db.patch('items', item.id, { price, typed: price !== undefined });
+}
+
+/** The price of something just scanned, in a store that doesn't say. The next scan there knows it. */
+export function priceScanned(item: Item, info: ScanInfo, price: number, store: StoreId) {
+  void db.patch('items', item.id, { price, priceStore: store, typed: true });
+  rememberProduct(info.ean, { name: info.name ?? item.name, brand: info.brand, image: info.image, category: item.category }, { store, price });
+}
+
 /** Attach a catalog product (and its price) to a list item. */
 export function linkProduct(item: Item, hit: PriceHit) {
   void db.patch('items', item.id, {
@@ -209,6 +220,7 @@ export function linkProduct(item: Item, hit: PriceHit) {
     image: hit.image,
     price: hit.price,
     priceStore: hit.store,
+    typed: false,
   });
   if (hit.ean) {
     rememberProduct(
@@ -242,6 +254,8 @@ export interface ScanInfo {
   image?: string;
   /** Price at the store being shopped, when known. */
   price?: number;
+  /** That price is what it cost there last time, not today's. */
+  remembered?: boolean;
   categoryPath?: string;
 }
 
@@ -278,6 +292,7 @@ export async function resolveScan(rawEan: string, store: StoreId): Promise<ScanO
     brand: hit?.brand ?? known?.brand,
     image: hit?.image ?? known?.image,
     price: hit?.price || known?.prices?.[store]?.price,
+    remembered: !hit?.price && known?.prices?.[store] !== undefined,
     categoryPath: hit?.categoryPath,
   };
 
@@ -315,7 +330,7 @@ export function checkOffWithScan(item: Item, info: ScanInfo, store: StoreId) {
     ean: info.ean,
     productName: info.name ?? item.productName,
     image: info.image ?? item.image,
-    ...(info.price ? { price: info.price, priceStore: store } : {}),
+    ...(info.price ? { price: info.price, priceStore: store, typed: false } : {}),
   });
   rememberProduct(
     info.ean,
@@ -349,21 +364,13 @@ export function cartTotal(items: Item[]): number {
 export function finishTrip(opts: { store: StoreId; date: number; receiptTotal?: number }): Trip | null {
   const cart = getAll('items').filter((i) => i.checked);
   if (!cart.length) return null;
-  const items: TripItem[] = cart.map((i) => ({
-    name: i.name,
-    qty: i.qty,
-    price: i.price ?? 0,
-    category: i.category,
-    ean: i.ean,
-    productName: i.productName,
-    addedBy: i.addedBy,
-  }));
+  const items = cart.map((i) => toTripItem(i, opts.store));
   const sum = Math.round(items.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100;
   const trip: Trip = { id: newId(), date: opts.date, store: opts.store, items, total: opts.receiptTotal ?? sum, by: me(), route: routeOf(cart) };
   void db.set('trips', trip);
   for (const i of cart) {
-    // What was paid becomes the remembered price for this store.
-    if (i.ean && i.price) {
+    // What was paid becomes the remembered price for this store. Another store's price doesn't.
+    if (i.ean && i.price && !isBorrowed(i, opts.store)) {
       rememberProduct(i.ean, { name: i.productName ?? i.name, image: i.image, category: i.category }, { store: opts.store, price: i.price });
     }
     void db.remove('items', i.id);
@@ -376,7 +383,7 @@ export function repeatTrip(trip: Trip) {
   const onList = new Set(getAll('items').map((i) => normalize(i.name)));
   for (const i of trip.items) {
     if (onList.has(normalize(i.name))) continue;
-    addItem(i.name, { qty: i.qty, category: i.category, price: i.price, priceStore: trip.store, ean: i.ean, productName: i.productName });
+    addItem(i.name, { qty: i.qty, category: i.category, ean: i.ean, productName: i.productName, ...(i.guess ? {} : { price: i.price, priceStore: trip.store }) });
   }
 }
 

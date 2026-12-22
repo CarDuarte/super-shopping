@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Flashlight, Keyboard, Plus, X } from 'lucide-react';
-import { addScannedToCart, checkOffWithScan, resolveScan, setChecked, type ScanOutcome } from '../lib/actions';
+import { addScannedToCart, checkOffWithScan, priceScanned, resolveScan, setChecked, type ScanOutcome } from '../lib/actions';
 import { storeDef } from '../lib/catalog';
 import { db, useCollection } from '../lib/db';
 import { money } from '../lib/format';
@@ -9,7 +9,7 @@ import { cleanEan } from '../lib/match';
 import { usePrefs } from '../lib/prefs';
 import type { Item } from '../lib/types';
 import { AisleIcon } from './art';
-import { Sheet } from './ui';
+import { PriceInput, Sheet } from './ui';
 
 /** Product barcodes only; QR codes and the like on packaging are ignored. */
 const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e'] as const;
@@ -169,6 +169,8 @@ export function Scanner({ onClose }: { onClose: () => void }) {
   };
 
   const info = outcome?.info;
+  const inCart = outcome?.kind === 'checked' || outcome?.kind === 'added' ? outcome : null;
+  const here = prefs.store === 'other' ? L('aquí', 'here') : L(`en ${storeDef(prefs.store).name}`, `at ${storeDef(prefs.store).name}`);
   return (
     <Sheet title={<>{L('Escanear', 'Scan')} <span className="pill">{L(`faltan ${left}`, `${left} left`)}</span></>} onClose={onClose} full>
       <div className="scanner">
@@ -216,8 +218,23 @@ export function Scanner({ onClose }: { onClose: () => void }) {
                 <div className="row-name">{info.name ?? L('Producto no reconocido', 'Unrecognised product')}</div>
                 <div className="hint">{info.brand ? info.brand + ' · ' : ''}{info.ean}</div>
               </div>
-              {info.price ? <b className="scan-price">{money(info.price)}</b> : null}
+              {info.price ? <span className="price-col"><b className="scan-price">{money(info.price)}</b>{info.remembered && <span className="hint">{L('la última vez', 'last time')}</span>}</span> : null}
             </div>
+
+            {/* The store doesn't say, but the shelf does. The camera waits while it's typed. */}
+            {inCart && !info.price && !inCart.item.typed && (
+              <label className="scan-ask" onFocus={() => { busy.current = true; }} onBlur={() => { busy.current = false; }}>
+                <span className="grow">{L(`¿Cuánto cuesta ${here}?`, `How much is it ${here}?`)}</span>
+                <PriceInput
+                  onCommit={(price) => {
+                    if (!price) return;
+                    priceScanned(inCart.item, info, price, prefs.store);
+                    setOutcome({ ...inCart, info: { ...info, price } });
+                  }}
+                  ariaLabel={L(`Precio ${here}`, `Price ${here}`)}
+                />
+              </label>
+            )}
 
             {outcome.kind === 'checked' && (
               <div className="scan-status ok">

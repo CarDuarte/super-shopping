@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { categorize } from '../catalog';
-import { knownNames, monthPace, suggestTripBudget, tripRhythm } from '../insights';
+import { categorize, LIVE_STORES, SEARCH_STORES, STORES, storeDef } from '../catalog';
+import { knownNames, monthPace, priceChanges, suggestTripBudget, tripRhythm } from '../insights';
 import { splitEntries } from '../match';
 import { forPeople, isListed, MEALS, mealsFor } from '../meals';
-import { compareFromMemory, judgePrice, priceBook, recapTrip, rememberPrices, storeLevels, usualPrice } from '../memory';
+import { compareFromMemory, isBorrowed, judgePrice, priceBook, recapTrip, rememberPrices, storeLevels, toTripItem, usualPrice } from '../memory';
 import { aisleOrder, routeOf } from '../route';
 import type { CategoryId, Item, StoreId, Trip } from '../types';
 
@@ -110,6 +110,44 @@ describe('price memory', () => {
     expect(r.up.map((i) => i.name)).toEqual(['Café']);
     expect(r.down.map((i) => i.name)).toEqual(['Huevos']);
     expect(recapTrip(trips[1], trips).versusUsual).toBeNull();
+  });
+});
+
+describe('a store that publishes no prices', () => {
+  const inCart = (name: string, price: number | undefined, extra: Partial<Item> = {}): Item => ({ id: name, name, qty: 1, category: 'dairy', addedBy: 'x', createdAt: 0, checked: true, price, ...extra });
+
+  it('is a store like the others, except for searching', () => {
+    expect(storeDef('supercoop').name).toBe('SuperCoop');
+    expect([...SEARCH_STORES, ...LIVE_STORES].some((s) => s.id === 'supercoop')).toBe(false);
+    // The dots tell stores apart by their letters as well as their colour.
+    expect(new Set(STORES.map((s) => s.short)).size).toBe(STORES.length);
+    expect(new Set(STORES.map((s) => s.color)).size).toBe(STORES.length);
+  });
+  it('knows its own prices from the ones borrowed from another store', () => {
+    expect(isBorrowed(inCart('Leche', 42, { priceStore: 'walmart' }), 'supercoop')).toBe(true);
+    expect(isBorrowed(inCart('Leche', 42, { priceStore: 'walmart' }), 'walmart')).toBe(false);
+    // Read off the shelf, whatever it started out as.
+    expect(isBorrowed(inCart('Leche', 45, { priceStore: 'walmart', typed: true }), 'supercoop')).toBe(false);
+    expect(isBorrowed(inCart('Leche', undefined, { priceStore: 'walmart' }), 'supercoop')).toBe(false);
+  });
+  it('learns only what was really paid there', () => {
+    const cart = [inCart('Leche', 42, { priceStore: 'walmart' }), inCart('Huevos', 150, { priceStore: 'walmart', typed: true }), inCart('Queso', 80)];
+    const items = cart.map((i) => toTripItem(i, 'supercoop'));
+    expect(items.map((i) => i.guess ?? false)).toEqual([true, false, false]);
+    const today: Trip = { id: 't', date: now, store: 'supercoop', items, total: 272, by: 'x' };
+    const memory = rememberPrices([today, trip(9, 'colonia', [['Leche', 44], ['Huevos', 130], ['Queso', 84]])]);
+    expect(memory.find({ name: 'Leche' })!.paid.map((p) => p.store)).toEqual(['colonia']);
+    expect(memory.find({ name: 'Huevos' })!.paid.map((p) => p.store)).toEqual(['supercoop', 'colonia']);
+    // Nor does the borrowed one count as a price that moved.
+    const all = [today, trip(9, 'colonia', [['Leche', 60], ['Huevos', 130]])];
+    expect(priceChanges(all).map((c) => c.name)).toEqual(['Huevos']);
+    expect(recapTrip(today, all).down).toEqual([]);
+  });
+  it('joins the comparison once it has prices of its own', () => {
+    const memory = rememberPrices([trip(2, 'supercoop', [['Leche', 41], ['Arroz', 74], ['Huevos', 131]]), trip(9, 'colonia', [['Leche', 44], ['Arroz', 80], ['Huevos', 140]])]);
+    const list = ['Leche', 'Arroz', 'Huevos'].map((name) => ({ name, qty: 1 }));
+    expect(compareFromMemory(memory, list, now)!.totals).toEqual([{ store: 'supercoop', total: 246 }, { store: 'colonia', total: 264 }]);
+    expect(judgePrice(memory, { name: 'Leche', price: 46, priceStore: 'colonia' }, 'colonia', now)!.cheaper).toMatchObject({ store: 'supercoop', price: 41 });
   });
 });
 

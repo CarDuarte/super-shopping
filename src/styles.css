@@ -409,7 +409,7 @@ form.add-bar { flex-direction: row; }
 .receipt hr { border: 0; border-top: 1.5px dashed #a39a83; margin: 0.8rem 0; }
 .receipt dl { margin: 0; display: flex; flex-direction: column; gap: 0.25rem; }
 .receipt dl > div { display: flex; justify-content: space-between; gap: 0.75rem; }
-.receipt dd { margin: 0; text-align: right; font-weight: 700; }
+.receipt dd { margin: 0; text-align: right; font-weight: 700; white-space: nowrap; }
 .receipt .receipt-total { align-items: baseline; font-weight: 800; }
 .receipt .receipt-total dd { font-size: 1.5rem; letter-spacing: -0.03em; }
 .receipt ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
@@ -440,6 +440,7 @@ form.add-bar { flex-direction: row; }
 .scan-product { display: flex; gap: 0.65rem; align-items: center; }
 .scan-product img { width: 3.5rem; height: 3.5rem; object-fit: contain; border-radius: 0.5rem; background: #fff; flex: none; }
 .scan-price { font-size: 1.2rem; white-space: nowrap; }
+.scan-ask { display: flex; align-items: center; gap: 0.6rem; font-weight: 600; font-size: 0.98rem; }
 .scan-status { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; font-size: 0.98rem; }
 .scan-status.ok { color: var(--good-ink); }
 .scan-choose { display: flex; flex-direction: column; gap: 0.55rem; }

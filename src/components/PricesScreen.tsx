@@ -272,8 +272,8 @@ export function PricesScreen() {
           }
         />
         <p className="footnote">
-          {L('Precios del catálogo en línea de cada tienda; en el pasillo pueden variar. PriceSmart no publica códigos de barras, así que sus productos aparecen en la búsqueda pero no se emparejan con los de las otras tiendas.',
-            "Prices come from each store's online catalog; shelf prices can differ. PriceSmart doesn't publish barcodes, so its products show up in searches but aren't matched with the other stores'.")}
+          {L('Precios del catálogo en línea de cada tienda; en el pasillo pueden variar. PriceSmart no publica códigos de barras, así que sus productos aparecen en la búsqueda pero no se emparejan con los de las otras tiendas. SuperCoop no publica precios: la app los aprende de tus compras y escaneos ahí.',
+            "Prices come from each store's online catalog; shelf prices can differ. PriceSmart doesn't publish barcodes, so its products show up in searches but aren't matched with the other stores'. SuperCoop publishes no prices: the app learns them from your trips and scans there.")}
         </p>
         {basket && <BasketSheet onClose={() => setBasket(false)} />}
       </div>
@@ -340,7 +340,7 @@ function BasketSheet({ onClose }: { onClose: () => void }) {
       if (!hit || !item) continue;
       // Only tie the item to a barcode when the match is certain; otherwise just take the price.
       if (line.exact) linkProduct(item, hit);
-      else void db.patch('items', item.id, { price: hit.price, priceStore: hit.store });
+      else void db.patch('items', item.id, { price: hit.price, priceStore: hit.store, typed: false });
       n++;
     }
     toast(L(`${n} precios de ${storeDef(store).name} aplicados a la lista`, `${n} ${storeDef(store).name} prices applied to the list`), { tone: 'ok' });

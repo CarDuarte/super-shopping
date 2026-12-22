@@ -6,6 +6,8 @@ export interface StoreDef {
   name: string;
   short: string;
   color: string;
+  /** Letters on that colour, when white can't be read on it. */
+  ink?: string;
   /** Online catalog host. Stores without one get their prices from your own purchases. */
   host?: string;
   /** The catalog can be searched by name but doesn't publish barcodes, so it can't match exact products. */
@@ -17,6 +19,8 @@ export const STORES: StoreDef[] = [
   { id: 'walmart', name: 'Walmart', short: 'W', color: '#0071dc', host: 'https://www.walmart.com.hn' },
   { id: 'paiz', name: 'Paiz', short: 'P', color: '#6aa329', host: 'https://www.paiz.com.hn' },
   { id: 'pricesmart', name: 'PriceSmart', short: 'PS', color: '#1b3f94', host: 'https://www.pricesmart.com', searchOnly: true },
+  // Publishes no prices anywhere (checked December 2026), so all of them come from trips and scans.
+  { id: 'supercoop', name: 'SuperCoop', short: 'SC', color: '#e6c33c', ink: '#7a1616' },
   { id: 'other', name: 'Otro', short: '?', color: '#7a7a7a' },
 ];
 
